@@ -13,16 +13,23 @@
 - `cwip/` - cc-connect `cloud_web` 平台的网关侧：帧契约（`protocol.ts`）、
   纯函数编解码（`codec.ts`）、入站事件（`events.ts`）、网关状态机（`gateway.ts`）。
 - `bus/` - AG-UI 事件总线：映射（`map.ts`）、待批模型（`interrupts.ts`）、
-  总线（`service.ts`）、组帧契约（`wire.ts`）。
+  轮次归属（`run.ts`）、去重键（`frame-key.ts`）、总线（`service.ts`）、组帧契约（`wire.ts`）。
+- `keys/` - 会话键（`{platform}:{scope}:{user_id}`）的构造与解析。
+- `input/` - 输入路径：判定链 → 开轮 → 注入上游；待批处置 → resume → 回注。
+- `fanout/` - 扇出：会话事件 → 飞书消息（`render.ts`）→ 既有发件箱（`feishu.ts`）。
 
 ## 依赖方向
 
 `src/server/` → `src/session/` → `src/store/` + `src/domain/`（只用密钥校验等既有能力）
++ `src/reliability/`（扇出投递走既有发件箱；它只依赖 store，无环）
 
 - 本层是**传输适配**，允许用 `node:http` / `ws` 类型；**不得依赖 Fastify**
   （接线在 `src/server/session/`）。
 - `cwip/` 只产出中立的入站事件，**不引入 AG-UI 类型**；AG-UI 映射在 `bus/`。
 - 本层**不认识前端**：任何 assistant-ui / AG-UI 的类型不出现在这里。
+  （`bus/` 用的是 **AG-UI 协议类型** `@ag-ui/core`，不是前端组件类型。）
+- `input/` 只依赖 `SessionUpstream` **窄接口**（注入/回注/在线判定），
+  不直接依赖 CWIP 网关——测试用假实现，网关满足该接口即可。
 
 ## 硬约束（写进实现，不是建议）
 
@@ -51,3 +58,18 @@
   `rawEvent` 存原帧且**一份原帧只挂一个事件**。
 - 落库顺序必须与上游帧顺序一致：总线内部串行化，不并发追加。
 - 线程上有未决 interrupt 时，新一轮的 `resume[]` 必须**全部覆盖**，否则拒绝开轮。
+
+### 输入与扇出侧（`input/` / `fanout/`）
+
+- **Web 不是后门**：Web 输入与飞书输入走**同一条判定链**（arch/08 §6.1 的八项）。
+- **经典形态不受影响**：`agent_conversation.mode` 不是 `managed` 的 Agent 一律拒绝控制台输入。
+- **流键第一段恒为 `console`**，且必须等于 cc-connect 里 cloud_web 平台实例的 `name`——
+  不一致时上游按会话键反查平台会失败（定时消息发不出去）。
+- **注入的 `msg_id` 必须稳定**（上游据此去重）：用轮次 id，一轮一个。
+- **答复沿用原轮的 `reply_ctx`**：上游按它把答复送回同一轮（§3.5 第 13 条）。
+- **待批处置幂等**：同一 `interruptId` 只接受一次处置，重复调用返回既有结果。
+- **审计就是事件流**：`RUN_STARTED.input` 回显输入，`metadata.aw` 带 `origin` / `actor`，不另建审计表。
+- **扇出只投两种信号**：正文收尾与待批；预览过程行不进飞书（上游会撤预览再重发全文）。
+- **正文与过程行靠原帧类型分**：`reply` 原帧才是正文，`preview_start` / `update_message` 是过程行；
+  上游改写预览正文时会补 `TEXT_MESSAGE_END`，按事件类型判会把半截过程行投进飞书。
+- **扇出失败不回滚事件**：进既有发件箱重试；幂等键 `session:{streamKey}:{seq}`。

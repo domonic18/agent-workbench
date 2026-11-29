@@ -9,6 +9,7 @@ import type { CwipEvent } from "../../session/cwip/events.js";
 import { createCwipGateway, type CwipGateway, type CwipIdentity } from "../../session/cwip/gateway.js";
 import type { Db } from "../../store/database.js";
 import { findAgentById } from "../../store/repositories/agent.js";
+import type { UpgradeHandler } from "./upgrade.js";
 
 /** 网关端点（arch/08 §3.1）：同端口、独立路径 */
 export const CWIP_PATH = "/bridge/cwip";
@@ -58,25 +59,19 @@ export function registerCwipGateway(app: FastifyInstance, options: CwipRouteOpti
     log: app.log,
   });
 
-  const onUpgrade = (
-    request: import("node:http").IncomingMessage,
-    socket: import("node:stream").Duplex,
-    head: Buffer,
-  ): void => {
-    const path = (request.url ?? "").split("?")[0];
-    if (path !== CWIP_PATH) {
-      // 不是网关路径的升级请求不归我们管,也不能吞掉
-      socket.destroy();
-      return;
-    }
-    void gateway.handleUpgrade(request, socket, head);
-  };
-
-  app.server.on("upgrade", onUpgrade);
   app.addHook("onClose", async () => {
-    app.server.off("upgrade", onUpgrade);
     gateway.close();
   });
   app.decorate("cwipGateway", gateway);
   return gateway;
+}
+
+/** 交给统一升级路由器的处理器 */
+export function createCwipUpgrade(gateway: CwipGateway): UpgradeHandler {
+  return {
+    matches: (path) => path === CWIP_PATH,
+    handle: (request, socket, head) => {
+      void gateway.handleUpgrade(request, socket, head);
+    },
+  };
 }

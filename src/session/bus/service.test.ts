@@ -2,7 +2,8 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { EventType } from "@ag-ui/core";
 import { openDatabase, type Db } from "../../store/database.js";
 import type { CwipEvent } from "../cwip/events.js";
-import { SessionBus, frameKey } from "./service.js";
+import { frameKey } from "./frame-key.js";
+import { SessionBus } from "./service.js";
 import { toWireFrame } from "./wire.js";
 
 const STREAM = "console:s:u1";

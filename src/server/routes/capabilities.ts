@@ -3,6 +3,7 @@ import { z } from "zod";
 import {
   CAPABILITY_STATUSES,
   CAPABILITY_TTL,
+  CONSOLE_ACTOR,
   LIST_LIMITS,
   type CapabilityStatus,
 } from "../../shared/constants.js";
@@ -23,7 +24,6 @@ import {
 } from "../middleware/session.js";
 import { parseKeysetCursor } from "./paging.js";
 
-const CONSOLE_ACTOR = "console";
 /** 幂等键作用域:同键在不同接口下互不影响 */
 const CREATE_SCOPE = "capability.create";
 

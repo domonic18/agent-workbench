@@ -8,13 +8,8 @@
  *   与 **typing_stop**（上游在一轮结束时停输入态）。
  * - 上游连接断开且该轮没有终态 → 判定为 **truncated**，**不补 RUN_FINISHED**。
  */
-import { createHash, randomUUID } from "node:crypto";
-import {
-  EventType,
-  type Event as AgUiEvent,
-  type ResumeEntry,
-  type RunAgentInput,
-} from "@ag-ui/core";
+import { randomUUID } from "node:crypto";
+import type { Event as AgUiEvent, ResumeEntry, RunAgentInput } from "@ag-ui/core";
 import type { Db } from "../../store/database.js";
 import {
   appendSessionEvents,
@@ -22,6 +17,7 @@ import {
   type SessionEventRow,
 } from "../../store/repositories/session-event.js";
 import type { CwipEvent } from "../cwip/events.js";
+import { frameKey } from "./frame-key.js";
 import {
   checkResumeCoverage,
   derivePendingInterrupts,
@@ -62,6 +58,8 @@ export interface StartRunInput {
   resume?: ResumeEntry[];
   /** 与上游的关联键；省略则由总线生成 */
   replyCtx?: string;
+  /** 发起人标识（Web 用户 / 飞书 open_id）；写进 metadata.aw 供审计 */
+  actor?: string;
 }
 
 export type StartRunResult =
@@ -74,6 +72,8 @@ export class SessionBus {
   private readonly log: BusLogger;
   private readonly streams = new Map<string, StreamState>();
   private readonly subscribers = new Map<string, Set<(row: SessionEventRow) => void>>();
+  /** 全流订阅者：扇出到飞书这类「不知道有哪些流」的消费者用它 */
+  private readonly globalSubscribers = new Set<(row: SessionEventRow) => void>();
   /** 串行队列：落库顺序必须与上游帧顺序一致，否则流里的事件次序就乱了 */
   private tail: Promise<unknown> = Promise.resolve();
 
@@ -121,7 +121,9 @@ export class SessionBus {
       streamKey: input.streamKey,
       replyCtx,
       status: "open",
+      origin: input.origin,
       ...(input.agentId === undefined ? {} : { agentId: input.agentId }),
+      ...(input.actor === undefined ? {} : { actor: input.actor }),
     };
     state.runs.set(runId, run);
     state.latest.set(replyCtx, runId);
@@ -141,15 +143,7 @@ export class SessionBus {
       context: [],
       ...(input.resume === undefined ? {} : { resume: input.resume }),
     };
-    await this.append(state, `run:${runId}:started`, [
-      {
-        type: EventType.RUN_STARTED,
-        threadId: input.streamKey,
-        runId,
-        input: runInput,
-        metadata: { aw: { replyCtx } },
-      },
-    ]);
+    await this.append(state, `run:${runId}:started`, [runStartedEvent(run, runInput)]);
     return { ok: true, runId, replyCtx };
   }
 
@@ -205,6 +199,14 @@ export class SessionBus {
     };
   }
 
+  /** 订阅全部流的事件（扇出消费者用；不需要预先知道有哪些流） */
+  subscribeAll(listener: (row: SessionEventRow) => void): () => void {
+    this.globalSubscribers.add(listener);
+    return () => {
+      this.globalSubscribers.delete(listener);
+    };
+  }
+
   /** 续传：取流内 seq 大于 afterSeq 的事件 */
   async replay(streamKey: string, afterSeq?: number): Promise<SessionEventRow[]> {
     return listSessionEvents(
@@ -224,6 +226,17 @@ export class SessionBus {
   /** 轮次状态；truncated 表示上游断开且没有终态 */
   runStatus(streamKey: string, runId: string): BusRun["status"] | undefined {
     return this.streams.get(streamKey)?.runs.get(runId)?.status;
+  }
+
+  /**
+   * 标记一轮为截断：注入没发出去、或上游断了且该轮没有终态。
+   * **不补终态事件**——consumer 不得为截断的 run 合成终态。
+   */
+  markTruncated(streamKey: string, runId: string): void {
+    const run = this.streams.get(streamKey)?.runs.get(runId);
+    if (run !== undefined && run.status === "open") {
+      run.status = "truncated";
+    }
   }
 
   private streamState(streamKey: string): StreamState {
@@ -276,17 +289,27 @@ export class SessionBus {
 
   private notify(streamKey: string, rows: SessionEventRow[]): void {
     const set = this.subscribers.get(streamKey);
-    if (set === undefined) {
-      return;
-    }
     for (const row of rows) {
-      for (const listener of set) {
-        try {
-          listener(row);
-        } catch (error) {
-          this.log.warn({ error, streamKey, seq: row.seq }, "事件订阅回调异常");
+      if (set !== undefined) {
+        for (const listener of set) {
+          this.callListener(listener, row, streamKey);
         }
       }
+      for (const listener of this.globalSubscribers) {
+        this.callListener(listener, row, streamKey);
+      }
+    }
+  }
+
+  private callListener(
+    listener: (row: SessionEventRow) => void,
+    row: SessionEventRow,
+    streamKey: string,
+  ): void {
+    try {
+      listener(row);
+    } catch (error) {
+      this.log.warn({ error, streamKey, seq: row.seq }, "事件订阅回调异常");
     }
   }
 
@@ -300,24 +323,4 @@ export class SessionBus {
       }
     }
   }
-}
-
-/** 上游帧的自然标识：原帧的规范化 JSON 摘要（同一帧重复投递得到同一键） */
-export function frameKey(event: { raw: unknown }): string {
-  return createHash("sha256").update(canonicalJson(event.raw)).digest("hex");
-}
-
-function canonicalJson(value: unknown): string {
-  if (value === null || typeof value !== "object") {
-    return JSON.stringify(value) ?? "null";
-  }
-  if (Array.isArray(value)) {
-    return `[${value.map((item) => canonicalJson(item)).join(",")}]`;
-  }
-  const entries = Object.entries(value as Record<string, unknown>).sort(([left], [right]) =>
-    left < right ? -1 : left > right ? 1 : 0,
-  );
-  return `{${entries
-    .map(([key, item]) => `${JSON.stringify(key)}:${canonicalJson(item)}`)
-    .join(",")}}`;
 }

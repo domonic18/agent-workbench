@@ -5,6 +5,8 @@ import type { FeishuConfig } from "../config/env.js";
 import { createA2aService } from "../domain/a2a/service.js";
 import type { A2aService } from "../domain/a2a/types.js";
 import { createCapabilityService, type CapabilityService } from "../domain/capability/service.js";
+import { createFeishuFanout } from "../session/fanout/feishu.js";
+import { createSessionInputService } from "../session/input/service.js";
 import type { KnowledgeEntryService } from "../domain/knowledge/entry-service.js";
 import type { KnowledgeIndexService } from "../domain/knowledge/index-service.js";
 import type { KnowledgeRebuilder } from "../domain/knowledge/rebuild.js";
@@ -22,6 +24,7 @@ import { securityHeaders } from "./middleware/security-headers.js";
 import { createApprovalNotifier } from "./notification/approval.js";
 import { registerA2aRoutes } from "./routes/a2a.js";
 import { registerAgentDetailRoutes } from "./routes/agent-detail.js";
+import { registerAgentConversationRoutes } from "./routes/agent-conversation.js";
 import { registerAgentGroupRoutes } from "./routes/agent-groups.js";
 import { registerAgentEnrollRoutes } from "./routes/agent-enroll.js";
 import { registerAgentKitRoutes } from "./routes/agent-kit.js";
@@ -39,11 +42,14 @@ import { registerIngestRoutes } from "./routes/ingest.js";
 import { registerKnowledgeRoutes } from "./routes/knowledge.js";
 import { registerMachineRoutes } from "./routes/machine.js";
 import { registerScheduleRoutes } from "./routes/schedules.js";
+import { registerSessionRoutes } from "./routes/sessions.js";
 import { registerSettingsRoutes } from "./routes/settings.js";
 import { registerMcpRoutes } from "./routes/mcp.js";
 import { registerOverviewRoutes } from "./routes/overview.js";
-import { registerCwipGateway } from "./session/cwip.js";
+import { registerCwipGateway, createCwipUpgrade } from "./session/cwip.js";
 import { registerSessionBus } from "./session/bus.js";
+import { registerSessionStream, createSessionStreamUpgrade } from "./session/stream.js";
+import { installUpgradeRouter } from "./session/upgrade.js";
 import { registerInstallScriptRoute, registerWebRoutes } from "./routes/static.js";
 import { registerStreamRoutes } from "./routes/stream.js";
 import { registerTaskA2aRoutes } from "./routes/task-a2a.js";
@@ -189,7 +195,7 @@ export function buildApp(options: BuildAppOptions = {}): FastifyInstance {
     // CWIP 网关:cc-connect 以 cloud_web 平台连入的 WS 端点(arch/08 §3)
     // 入站事件先进会话事件总线(AG-UI 事件流落库),再走旁路出口
     const sessionBus = registerSessionBus(app, { db });
-    registerCwipGateway(app, {
+    const cwipGateway = registerCwipGateway(app, {
       db,
       onEvent: (event) => {
         app.log.debug({ kind: event.kind }, "CWIP 入站事件");
@@ -199,6 +205,36 @@ export function buildApp(options: BuildAppOptions = {}): FastifyInstance {
         options.cwipOnEvent?.(event);
       },
     });
+    // 会话输入路径:判定链 → 开轮 → 注入上游;待批处置同一条链
+    const sessionInput = createSessionInputService({
+      db,
+      bus: sessionBus,
+      upstream: cwipGateway,
+      ...(options.now === undefined ? {} : { now: options.now }),
+    });
+    registerSessionRoutes(app, {
+      db,
+      bus: sessionBus,
+      input: sessionInput,
+      ...(options.now === undefined ? {} : { now: options.now }),
+    });
+    registerAgentConversationRoutes(app, { db, ...timing });
+    // 扇出:会话事件 → 飞书卡片 → 既有发件箱(浏览器面走 WS 端点)
+    const feishuFanout = createFeishuFanout({ db, bus: sessionBus, log: app.log });
+    feishuFanout.start();
+    app.addHook("onClose", async () => {
+      feishuFanout.stop();
+    });
+    const sessionStream = registerSessionStream(app, {
+      db,
+      bus: sessionBus,
+      ...(options.now === undefined ? {} : { now: options.now }),
+    });
+    // 同一个 HTTP 服务上多条 WS 端点,只能有一个 upgrade 监听器
+    installUpgradeRouter(app, [
+      createCwipUpgrade(cwipGateway),
+      createSessionStreamUpgrade(sessionStream),
+    ]);
     if (options.githubWebhookSecret !== undefined) {
       registerWebhookGithubRoutes(app, {
         db,

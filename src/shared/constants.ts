@@ -196,6 +196,14 @@ export const KNOWLEDGE_INDEX = {
 /** 控制台会话寿命(01 §3 注:刻意收紧为 12 小时,不采纳需求的 7 天滑动) */
 export const SESSION_TTL_MS = 12 * 60 * 60 * 1000;
 
+/**
+ * 审计主体两个身份,别混用:
+ * - `CONSOLE_ACTOR`:控制台系统自身发起(如代 Agent 申请授权)
+ * - `CONSOLE_ADMIN`:控制台里的那位管理员(人);也是 Web 会话的 user 段
+ */
+export const CONSOLE_ACTOR = "console";
+export const CONSOLE_ADMIN = "admin";
+
 /** 登录失败锁定(01 §3):连续 5 次锁 10 分钟,成功即清零;作用于登录与改口令的口令校验 */
 export const LOGIN_LOCKOUT = {
   maxFailures: 5,

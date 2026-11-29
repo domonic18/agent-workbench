@@ -58,6 +58,8 @@ describe("runMigrations", () => {
         "knowledge_chunk",
         "knowledge_vec",
         "schema_migration",
+        "agent_conversation",
+        "session_conversation",
       ]),
     );
 
@@ -87,6 +89,7 @@ describe("runMigrations", () => {
       { version: 22, name: "telemetry_retention" },
       { version: 23, name: "system_config" },
       { version: 24, name: "session_event" },
+      { version: 25, name: "agent_conversation" },
     ]);
     await db.close();
   });
