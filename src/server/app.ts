@@ -6,6 +6,11 @@ import { createA2aService } from "../domain/a2a/service.js";
 import type { A2aService } from "../domain/a2a/types.js";
 import { createCapabilityService, type CapabilityService } from "../domain/capability/service.js";
 import { createFeishuFanout } from "../session/fanout/feishu.js";
+import {
+  createManagedFeishuHub,
+  type ManagedFeishuConnector,
+  type ManagedFeishuLogger,
+} from "../session/feishu/managed.js";
 import { createSessionInputService } from "../session/input/service.js";
 import type { KnowledgeEntryService } from "../domain/knowledge/entry-service.js";
 import type { KnowledgeIndexService } from "../domain/knowledge/index-service.js";
@@ -25,6 +30,7 @@ import { createApprovalNotifier } from "./notification/approval.js";
 import { registerA2aRoutes } from "./routes/a2a.js";
 import { registerAgentDetailRoutes } from "./routes/agent-detail.js";
 import { registerAgentConversationRoutes } from "./routes/agent-conversation.js";
+import { registerAgentFeishuRoutes } from "./routes/agent-feishu.js";
 import { registerAgentGroupRoutes } from "./routes/agent-groups.js";
 import { registerAgentEnrollRoutes } from "./routes/agent-enroll.js";
 import { registerAgentKitRoutes } from "./routes/agent-kit.js";
@@ -103,6 +109,8 @@ export interface BuildAppOptions {
   allowedHosts?: readonly string[];
   /** CWIP 网关的入站事件旁路出口;主链路是会话事件总线 */
   cwipOnEvent?: (event: CwipEvent) => void;
+  /** 托管 Agent 的飞书长连接器工厂;缺省不建立托管入口 */
+  managedFeishuConnector?: (log: ManagedFeishuLogger) => ManagedFeishuConnector;
   /** 置于 TLS 反代之后时置 true:采信 X-Forwarded-Proto,会话 Cookie 才会带上 Secure */
   trustProxy?: boolean;
   now?: () => number;
@@ -218,7 +226,28 @@ export function buildApp(options: BuildAppOptions = {}): FastifyInstance {
       input: sessionInput,
       ...(options.now === undefined ? {} : { now: options.now }),
     });
-    registerAgentConversationRoutes(app, { db, ...timing });
+    // 托管入口:每个托管 Agent 一条飞书长连接,消息与待批回调走同一条判定链
+    const managedHub =
+      options.managedFeishuConnector === undefined
+        ? undefined
+        : createManagedFeishuHub({
+            db,
+            input: sessionInput,
+            connector: options.managedFeishuConnector(app.log),
+            log: app.log,
+            ...(options.now === undefined ? {} : { now: options.now }),
+          });
+    const syncManagedFeishu = async (): Promise<void> => {
+      await managedHub?.sync();
+    };
+    registerAgentConversationRoutes(app, { db, ...timing, onChanged: syncManagedFeishu });
+    registerAgentFeishuRoutes(app, { db, ...timing, onChanged: syncManagedFeishu });
+    if (managedHub !== undefined) {
+      void managedHub.sync();
+      app.addHook("onClose", async () => {
+        managedHub.stop();
+      });
+    }
     // 扇出:会话事件 → 飞书卡片 → 既有发件箱(浏览器面走 WS 端点)
     const feishuFanout = createFeishuFanout({ db, bus: sessionBus, log: app.log });
     feishuFanout.start();

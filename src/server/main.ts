@@ -1,8 +1,9 @@
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import * as Lark from "@larksuiteoapi/node-sdk";
+import { createManagedFeishuConnector } from "../adapters/feishu/agent-connection.js";
 import { createCardSender } from "../adapters/feishu/card.js";
 import { startFeishuInbound, type FeishuInbound } from "../adapters/feishu/client.js";
+import { createFeishuClientPool } from "../adapters/feishu/client-pool.js";
 import { createTeleportAuditAdapter } from "../adapters/teleport/audit.js";
 import { createProcessRunner } from "../adapters/teleport/process-runner.js";
 import { createTeleportAdapter } from "../adapters/teleport/tctl.js";
@@ -112,6 +113,8 @@ const app = buildApp({
   knowledgeEntries,
   allowedHosts: effectiveAllowedHosts,
   trustProxy: config.trustProxy,
+  // 托管入口:控制台接管托管 Agent 的飞书长连接
+  managedFeishuConnector: (log) => createManagedFeishuConnector({ log }),
   // src/server 与 dist/server 到仓库根同为两级目录
   installScriptPath: fileURLToPath(new URL("../../scripts/install-aw-node.sh", import.meta.url)),
   // 执行面产物镜像:宿主机 workspace/artifacts(容器内同路径),缺失时只影响取件口
@@ -195,17 +198,16 @@ if (auditReconciler === undefined) {
   app.log.warn("TELEPORT_AUDIT_LOG_PATH 未配置,审计对账作业不启动");
 }
 
-// 有飞书凭据才起投递作业;无凭据时发件箱照样可写,待配好凭据后补投
-const outbox: OutboxSender | undefined =
-  effectiveFeishu === undefined
-    ? undefined
-    : startOutboxSender(
-        db,
-        createCardSender(
-          new Lark.Client({ appId: effectiveFeishu.appId, appSecret: effectiveFeishu.appSecret }),
-        ),
-        app.log,
-      );
+// 投递身份池:控制台自己的应用 + 各托管 Agent 自己的应用
+const feishuIdentities = createFeishuClientPool({
+  db,
+  consoleApp:
+    effectiveFeishu === undefined
+      ? undefined
+      : { appId: effectiveFeishu.appId, appSecret: effectiveFeishu.appSecret },
+});
+// 一个可用投递身份都没有时不领取发件箱(待凭据配好后补投)
+const outbox: OutboxSender = startOutboxSender(db, createCardSender(feishuIdentities), app.log);
 
 let inbound: FeishuInbound | undefined;
 let shuttingDown = false;
@@ -224,7 +226,7 @@ function shutdown(): void {
   deadLetters.stop();
   ingestReceipts.stop();
   telemetryRetention.stop();
-  outbox?.stop();
+  outbox.stop();
   inbound?.stop();
   const timer = setTimeout(() => process.exit(1), 10_000);
   timer.unref();

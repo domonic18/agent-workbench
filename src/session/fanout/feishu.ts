@@ -119,6 +119,8 @@ export function createFeishuFanout(options: FeishuFanoutOptions): FeishuFanout {
       idempotencyKey: `session:${streamKey}:${seq}`,
       kind: "session_event",
       chatId: binding.chatId,
+      // 投递身份：该 Agent 自己的 bot（托管形态）——群里回话的是 Agent，不是控制台
+      agentId: binding.agentId,
       ...(message.kind === "text" ? { text: message.text } : { card: message.card }),
       uuid: `${streamKey}:${seq}`,
       now: now(),
@@ -178,7 +180,7 @@ export function createFeishuFanout(options: FeishuFanoutOptions): FeishuFanout {
         return;
       }
       enqueue(async () => {
-        await deliver(row.streamKey, row.seq, renderSessionInterrupt(interrupts));
+        await deliver(row.streamKey, row.seq, renderSessionInterrupt(interrupts, row.streamKey));
       });
     }
   }

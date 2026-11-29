@@ -10,14 +10,23 @@
 import type { ResumeEntry } from "@ag-ui/core";
 import type { Db } from "../../store/database.js";
 import { findAgentById } from "../../store/repositories/agent.js";
-import { findAgentConversation } from "../../store/repositories/agent-conversation.js";
+import {
+  findAgentConversation,
+  type AgentConversation,
+} from "../../store/repositories/agent-conversation.js";
 import {
   findSessionConversation,
   touchSessionConversation,
   upsertSessionConversation,
 } from "../../store/repositories/session-conversation.js";
 import type { SessionBus } from "../bus/service.js";
-import { CONSOLE_PLATFORM, parseSessionKey, WEB_USER_ID, webScope, webSessionKey } from "../keys/keys.js";
+import {
+  parseSessionKey,
+  platformSegment,
+  WEB_USER_ID,
+  webScope,
+  webSessionKey,
+} from "../keys/keys.js";
 
 /** 注入上游所需的窄接口；CWIP 网关满足它，测试可用假实现 */
 export interface SessionUpstream {
@@ -124,12 +133,16 @@ export function createSessionInputService(options: SessionInputOptions): Session
     | { ok: false; error: string; code: SessionInputErrorCode }
   > {
     const parts = parseSessionKey(streamKey);
-    if (parts === undefined || parts.platform !== CONSOLE_PLATFORM) {
+    if (parts === undefined) {
       return { ok: false, error: "会话键不合法", code: "INVALID_STREAM_KEY" };
     }
     const binding = await findSessionConversation(db, streamKey);
     if (binding === undefined) {
       return { ok: false, error: "会话不存在", code: "SESSION_NOT_FOUND" };
+    }
+    // 键的第一段是平台实例名，与绑定里记的必须一致（arch/08 §4.1）
+    if (parts.platform !== binding.platform) {
+      return { ok: false, error: "会话键不合法", code: "INVALID_STREAM_KEY" };
     }
     return {
       ok: true,
@@ -143,7 +156,10 @@ export function createSessionInputService(options: SessionInputOptions): Session
   async function checkAgent(
     agentId: string,
     options: { requireConnected: boolean },
-  ): Promise<{ ok: true } | { ok: false; error: string; code: SessionInputErrorCode }> {
+  ): Promise<
+    | { ok: true; conversation: AgentConversation }
+    | { ok: false; error: string; code: SessionInputErrorCode }
+  > {
     const agent = await findAgentById(db, agentId);
     if (agent === undefined) {
       return { ok: false, error: "Agent 不存在", code: "AGENT_NOT_FOUND" };
@@ -162,7 +178,7 @@ export function createSessionInputService(options: SessionInputOptions): Session
     if (options.requireConnected && !upstream.isConnected(agentId)) {
       return { ok: false, error: "Agent 未连入会话网关", code: "AGENT_OFFLINE" };
     }
-    return { ok: true };
+    return { ok: true, conversation };
   }
 
   return {
@@ -171,11 +187,13 @@ export function createSessionInputService(options: SessionInputOptions): Session
       if (!checked.ok) {
         return { ok: false, error: checked.error, code: checked.code };
       }
-      const streamKey = webSessionKey(agentId);
+      // 键的第一段是该 Agent 的 cloud_web 平台实例名，须与 cc-connect 配置一致
+      const platform = platformSegment(checked.conversation.ccPlatformName);
+      const streamKey = webSessionKey(agentId, platform);
       await upsertSessionConversation(db, {
         streamKey,
         agentId,
-        platform: CONSOLE_PLATFORM,
+        platform,
         scope: webScope(agentId),
         userId: WEB_USER_ID,
         chatId: null,

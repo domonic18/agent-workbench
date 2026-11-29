@@ -24,6 +24,7 @@ describe("drainOutbox", () => {
     const db = await prepare();
     let observed: string | undefined;
     const sender: CardSender = {
+      available: async () => true,
       async send() {
         observed = (await findOutboxByKey(db, "cap:cap_1:requested"))?.status;
       },
@@ -40,6 +41,7 @@ describe("drainOutbox", () => {
     const db = await prepare();
     const sent: CardTarget[] = [];
     const sender: CardSender = {
+      available: async () => true,
       async send(target) {
         sent.push(target);
       },
@@ -59,6 +61,7 @@ describe("drainOutbox", () => {
     const db = await prepare();
     let fail = true;
     const sender: CardSender = {
+      available: async () => true,
       async send() {
         if (fail) {
           throw new Error("timeout");
@@ -84,6 +87,7 @@ describe("drainOutbox", () => {
   it("连续失败到上限判 failed", async () => {
     const db = await prepare();
     const sender: CardSender = {
+      available: async () => true,
       async send() {
         throw new Error("boom");
       },
@@ -98,6 +102,24 @@ describe("drainOutbox", () => {
       status: "failed",
       attempts: 8,
       lastError: "boom",
+    });
+    await db.close();
+  });
+
+  it("一个可用投递身份都没有时不领取,待凭据配好后补投", async () => {
+    const db = await prepare();
+    const sender: CardSender = {
+      available: async () => false,
+      async send() {
+        throw new Error("不该被调用");
+      },
+    };
+
+    await drainOutbox(db, sender, silentLogger, () => 0);
+
+    expect(await findOutboxByKey(db, "cap:cap_1:requested")).toMatchObject({
+      status: "pending",
+      attempts: 0,
     });
     await db.close();
   });

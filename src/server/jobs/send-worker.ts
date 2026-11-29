@@ -70,6 +70,10 @@ export async function drainOutbox(
   logger: JobLogger,
   now: () => number = Date.now,
 ): Promise<void> {
+  // 一个可用投递身份都没有时不领取：待凭据配好后补投（别让消息被反复领出来失败）
+  if (!(await sender.available())) {
+    return;
+  }
   for (;;) {
     const at = now();
     const row = await claimDue(db, at, at + OUTBOX_TIMEOUTS.leaseMs);

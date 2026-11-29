@@ -157,9 +157,15 @@ describe("扇出到飞书", () => {
     await bus.ingest(replyEvent("答复正文"));
     const rows = await waitOutbox(1);
     expect(rows).toHaveLength(1);
-    const payload = JSON.parse(rows[0]!.payloadJson) as { chatId: string; text: string };
+    const payload = JSON.parse(rows[0]!.payloadJson) as {
+      chatId: string;
+      text: string;
+      agentId?: string;
+    };
     expect(payload.chatId).toBe("oc_chat");
     expect(payload.text).toBe("答复正文");
+    // 投递身份:由该 Agent 自己的 bot 发,不是控制台的 bot
+    expect(payload.agentId).toBe("agt_a");
     // 幂等键按事件序号,重复投递不会重复发卡
     expect(rows[0]!.idempotencyKey).toBe(`session:${STREAM_KEY}:4`);
     fanout.stop();
