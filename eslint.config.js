@@ -10,6 +10,8 @@ export default tseslint.config(
       "workspace/**",
       "web/dist/**",
       "collector/dist/**",
+      // 计划区不入库,本机可有 spike 代码与本机路径,不参与 lint
+      "docs/plan/**",
     ],
   },
   js.configs.recommended,
