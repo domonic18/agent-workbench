@@ -79,6 +79,34 @@ export async function appendSessionEvents(
   });
 }
 
+/**
+ * 一次取多条流的**轮次级事件**（`RUN_STARTED` / `RUN_FINISHED`）。
+ * 清单页要按流推导未决待批数：逐流扫全量太贵，只取轮次级事件一次查完。
+ */
+export async function listSessionRunEvents(
+  db: Db,
+  streamKeys: readonly string[],
+): Promise<{ streamKey: string; type: string; payload: Record<string, unknown> }[]> {
+  if (streamKeys.length === 0) {
+    return [];
+  }
+  const placeholders = streamKeys.map(() => "?").join(", ");
+  const rows = (await db.all(
+    `SELECT stream_key AS "streamKey", type, payload_json AS "payloadJson"
+       FROM session_event
+      WHERE stream_key IN (${placeholders})
+        AND type IN ('RUN_STARTED', 'RUN_FINISHED')
+      ORDER BY stream_key ASC, seq ASC`,
+    ...streamKeys,
+  )) as { streamKey: string; type: string; payloadJson: string }[];
+
+  return rows.map((row) => ({
+    streamKey: row.streamKey,
+    type: row.type,
+    payload: parseJsonObject(row.payloadJson),
+  }));
+}
+
 /** 取流内 seq 大于 afterSeq 的事件（续传补发）；afterSeq 省略时取全流 */
 export async function listSessionEvents(
   db: Db,

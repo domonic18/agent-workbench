@@ -36,6 +36,14 @@ const SchedulesPage = lazy(async () => {
   const module = await import("./pages/SchedulesPage.js");
   return { default: module.SchedulesPage };
 });
+const SessionsPage = lazy(async () => {
+  const module = await import("./pages/SessionsPage.js");
+  return { default: module.SessionsPage };
+});
+const SessionDetailPage = lazy(async () => {
+  const module = await import("./pages/SessionDetailPage.js");
+  return { default: module.SessionDetailPage };
+});
 const DelegationPage = lazy(async () => {
   const module = await import("./pages/DelegationPage.js");
   return { default: module.DelegationPage };
@@ -132,6 +140,8 @@ export function App() {
                 <Route path="/work-items/:id" element={<WorkItemDrawerRoute />} />
               </Route>
               <Route path="/schedules" element={<SchedulesPage />} />
+              <Route path="/sessions" element={<SessionsPage />} />
+              <Route path="/sessions/:key" element={<SessionDetailPage />} />
               <Route path="/delegation" element={<DelegationPage />} />
               <Route path="/capabilities" element={<CapabilitiesPage />} />
               <Route path="/onboarding" element={<OnboardingPage />} />

@@ -1,8 +1,5 @@
-import { LIST_LIMITS } from "../../shared/constants.js";
+import { LIST_LIMITS, type SessionOrigin } from "../../shared/constants.js";
 import type { Db } from "../database.js";
-
-/** 会话起源面 */
-export type SessionOrigin = "web" | "feishu";
 
 export interface SessionConversation {
   streamKey: string;

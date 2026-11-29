@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import type { SessionDecision } from "../../shared/constants.js";
 import { SessionBus } from "../bus/service.js";
 import type { CwipEvent } from "../cwip/events.js";
 import { openDatabase, type Db } from "../../store/database.js";
@@ -6,7 +7,6 @@ import { upsertAgentConversation } from "../../store/repositories/agent-conversa
 import { upsertSessionConversation } from "../../store/repositories/session-conversation.js";
 import {
   createSessionInputService,
-  type PermissionDecision,
   type SessionUpstream,
 } from "./service.js";
 
@@ -257,7 +257,7 @@ describe("会话输入路径", () => {
 
   it("处置取值映射到上游 perm 动作", async () => {
     await enableManaged();
-    const decisions: Array<[PermissionDecision, string]> = [
+    const decisions: Array<[SessionDecision, string]> = [
       ["allow", "perm:allow"],
       ["deny", "perm:deny"],
       ["allow_all", "perm:allow_all"],

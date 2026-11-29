@@ -83,6 +83,46 @@ describe("会话 HTTP 接口", () => {
     });
   }
 
+  interface ListItem {
+    streamKey: string;
+    running: boolean;
+    pendingInterrupts: number;
+    connected: boolean;
+  }
+
+  async function listItem(streamKey: string): Promise<ListItem> {
+    const response = await app.inject({
+      method: "GET",
+      url: "/api/sessions",
+      headers: { cookie },
+    });
+    expect(response.statusCode).toBe(200);
+    const items = response.json().items as ListItem[];
+    const found = items.find((row) => row.streamKey === streamKey);
+    if (found === undefined) {
+      throw new Error("会话清单里没有该会话");
+    }
+    return found;
+  }
+
+  /** 上游帧入库是异步的：轮询到状态变化为止 */
+  async function waitForItem(
+    streamKey: string,
+    predicate: (item: ListItem) => boolean,
+    timeoutMs = 3000,
+  ): Promise<ListItem> {
+    const deadline = Date.now() + timeoutMs;
+    let latest = await listItem(streamKey);
+    while (!predicate(latest)) {
+      if (Date.now() > deadline) {
+        throw new Error("等待会话状态变化超时");
+      }
+      await new Promise((resolve) => setTimeout(resolve, 25));
+      latest = await listItem(streamKey);
+    }
+    return latest;
+  }
+
   it("未登录访问会话清单被拒", async () => {
     const response = await app.inject({ method: "GET", url: "/api/sessions" });
     expect(response.statusCode).toBe(401);
@@ -235,6 +275,65 @@ describe("会话 HTTP 接口", () => {
       expect(second.statusCode).toBe(200);
       expect(second.json().replayed).toBe(true);
       expect(second.json().runId).toBe(first.json().runId);
+    } finally {
+      socket.close();
+    }
+  });
+
+  it("会话清单带出连接状态、运行状态与待批数", async () => {
+    await enableManaged();
+    const created = await app.inject({
+      method: "POST",
+      url: "/api/sessions",
+      headers: writeHeaders("k9"),
+      payload: { agentId: AGENT_ID },
+    });
+    const streamKey = created.json().streamKey as string;
+
+    const address = await app.listen({ port: 0, host: "127.0.0.1" });
+    const port = Number(new URL(address).port);
+    const socket = new WebSocket(
+      `ws://127.0.0.1:${port}/bridge/cwip?token=${encodeURIComponent(`${AGENT_ID}.${SECRET}`)}`,
+    );
+    try {
+      await new Promise<void>((resolve, reject) => {
+        socket.once("open", () => resolve());
+        socket.once("error", reject);
+      });
+      const ack = nextFrame(socket);
+      socket.send(JSON.stringify(REGISTER));
+      await ack;
+
+      const item = await listItem(streamKey);
+      expect(item.connected).toBe(true);
+      expect(item.running).toBe(false);
+      expect(item.pendingInterrupts).toBe(0);
+
+      const injected = nextFrame(socket);
+      const sent = await app.inject({
+        method: "POST",
+        url: `/api/sessions/${encodeURIComponent(streamKey)}/messages`,
+        headers: writeHeaders("k10"),
+        payload: { content: "在吗" },
+      });
+      expect(sent.statusCode).toBe(200);
+      const frame = await injected;
+      const replyCtx = frame.reply_ctx as string;
+
+      expect((await listItem(streamKey)).running).toBe(true);
+
+      socket.send(
+        JSON.stringify({
+          type: "buttons",
+          session_key: streamKey,
+          reply_ctx: replyCtx,
+          content: "要执行吗？",
+          buttons: [[{ Text: "允许", Data: "perm:allow" }]],
+        }),
+      );
+
+      const waiting = await waitForItem(streamKey, (row) => row.pendingInterrupts === 1);
+      expect(waiting.running).toBe(false);
     } finally {
       socket.close();
     }

@@ -14,6 +14,7 @@ import type { Db } from "../../store/database.js";
 import {
   appendSessionEvents,
   listSessionEvents,
+  listSessionRunEvents,
   type SessionEventRow,
 } from "../../store/repositories/session-event.js";
 import type { CwipEvent } from "../cwip/events.js";
@@ -23,7 +24,8 @@ import {
   derivePendingInterrupts,
   type PendingInterrupt,
 } from "./interrupts.js";
-import { appendUserMessage, mapCwipEvent } from "./map.js";
+import { appendUserMessage } from "./map-state.js";
+import { mapCwipEvent } from "./map.js";
 import {
   createStreamState,
   replyCtxOf,
@@ -33,16 +35,12 @@ import {
   type BusRun,
   type StreamState,
 } from "./run.js";
-
-export interface BusLogger {
-  info(payload: unknown, message?: string): void;
-  warn(payload: unknown, message?: string): void;
-}
+import { EventSubscribers, type SubscriberLogger } from "./subscribers.js";
 
 export interface SessionBusOptions {
   db: Db;
   now?: () => number;
-  log?: BusLogger;
+  log?: SubscriberLogger;
 }
 
 export interface StartRunInput {
@@ -69,18 +67,15 @@ export type StartRunResult =
 export class SessionBus {
   private readonly db: Db;
   private readonly now: () => number;
-  private readonly log: BusLogger;
   private readonly streams = new Map<string, StreamState>();
-  private readonly subscribers = new Map<string, Set<(row: SessionEventRow) => void>>();
-  /** 全流订阅者：扇出到飞书这类「不知道有哪些流」的消费者用它 */
-  private readonly globalSubscribers = new Set<(row: SessionEventRow) => void>();
+  private readonly subscribers: EventSubscribers;
   /** 串行队列：落库顺序必须与上游帧顺序一致，否则流里的事件次序就乱了 */
   private tail: Promise<unknown> = Promise.resolve();
 
   constructor(options: SessionBusOptions) {
     this.db = options.db;
     this.now = options.now ?? Date.now;
-    this.log = options.log ?? { info: () => undefined, warn: () => undefined };
+    this.subscribers = new EventSubscribers(options.log ?? { warn: () => undefined });
   }
 
   /** 排队执行：保证同一批事件的落库顺序与调用顺序一致 */
@@ -191,20 +186,12 @@ export class SessionBus {
 
   /** 订阅一条流的落库事件（传输层据此推帧） */
   subscribe(streamKey: string, listener: (row: SessionEventRow) => void): () => void {
-    const set = this.subscribers.get(streamKey) ?? new Set();
-    set.add(listener);
-    this.subscribers.set(streamKey, set);
-    return () => {
-      set.delete(listener);
-    };
+    return this.subscribers.subscribe(streamKey, listener);
   }
 
   /** 订阅全部流的事件（扇出消费者用；不需要预先知道有哪些流） */
   subscribeAll(listener: (row: SessionEventRow) => void): () => void {
-    this.globalSubscribers.add(listener);
-    return () => {
-      this.globalSubscribers.delete(listener);
-    };
+    return this.subscribers.subscribeAll(listener);
   }
 
   /** 续传：取流内 seq 大于 afterSeq 的事件 */
@@ -221,6 +208,39 @@ export class SessionBus {
     return derivePendingInterrupts(
       rows.map((row) => ({ type: row.type, payload: row.payload })),
     );
+  }
+
+  /**
+   * 多条会话的未决待批数（清单页用）。
+   * 只取轮次级事件一次查完，不逐流扫全量。
+   */
+  async pendingInterruptCounts(streamKeys: readonly string[]): Promise<Map<string, number>> {
+    const rows = await listSessionRunEvents(this.db, streamKeys);
+    const byStream = new Map<string, { type: string; payload: Record<string, unknown> }[]>();
+    for (const row of rows) {
+      const list = byStream.get(row.streamKey) ?? [];
+      list.push({ type: row.type, payload: row.payload });
+      byStream.set(row.streamKey, list);
+    }
+    const counts = new Map<string, number>();
+    for (const streamKey of streamKeys) {
+      counts.set(streamKey, derivePendingInterrupts(byStream.get(streamKey) ?? []).length);
+    }
+    return counts;
+  }
+
+  /**
+   * 某条会话当前有没有轮次在跑（清单页的状态列）。
+   * 取**内存态**：轮次是运行时事实，控制台重启后一律空闲——
+   * 上游续上帧会重新开轮，状态自愈。
+   */
+  latestRunStatus(streamKey: string): "running" | "idle" {
+    const state = this.streams.get(streamKey);
+    if (state === undefined) {
+      return "idle";
+    }
+    const latest = [...state.runs.values()].at(-1);
+    return latest?.status === "open" ? "running" : "idle";
   }
 
   /** 轮次状态；truncated 表示上游断开且没有终态 */
@@ -284,33 +304,7 @@ export class SessionBus {
         createdAt,
       });
     }
-    this.notify(state.streamKey, rows);
-  }
-
-  private notify(streamKey: string, rows: SessionEventRow[]): void {
-    const set = this.subscribers.get(streamKey);
-    for (const row of rows) {
-      if (set !== undefined) {
-        for (const listener of set) {
-          this.callListener(listener, row, streamKey);
-        }
-      }
-      for (const listener of this.globalSubscribers) {
-        this.callListener(listener, row, streamKey);
-      }
-    }
-  }
-
-  private callListener(
-    listener: (row: SessionEventRow) => void,
-    row: SessionEventRow,
-    streamKey: string,
-  ): void {
-    try {
-      listener(row);
-    } catch (error) {
-      this.log.warn({ error, streamKey, seq: row.seq }, "事件订阅回调异常");
-    }
+    this.subscribers.emit(state.streamKey, rows);
   }
 
   /** 上游断开：该 Agent 名下没有终态的轮次判定为截断，不补终态事件 */

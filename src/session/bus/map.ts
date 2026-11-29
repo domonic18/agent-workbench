@@ -3,99 +3,24 @@
  *
  * 纯函数：入参是映射状态 + 一个 CWIP 入站事件，出参是新状态 + 事件列表。
  * 不碰数据库、不碰时钟、不发网络——落库与轮次收尾由总线（service.ts）负责。
+ * 状态本身与状态变换在 map-state.ts。
  *
  * 纪律「只认实际信号源」：映射表里有的行，wire 上真有那个信号；
  * 没有信号源的（如区分工具行 / 思考行）不写进映射。
  */
-import {
-  EventType,
-  type Event as AgUiEvent,
-  type Interrupt,
-  type Message,
-} from "@ag-ui/core";
+import { EventType, type Event as AgUiEvent, type Interrupt } from "@ag-ui/core";
 import type { CwipEvent } from "../cwip/events.js";
-
-/** 会话里的一条消息（AG-UI 视角的 user / assistant 文本） */
-export interface BusMessage {
-  id: string;
-  role: "user" | "assistant";
-  content: string;
-}
-
-/** 一条会话流的映射状态 */
-export interface MapState {
-  /** 消息 id 计数；跨轮次累加 */
-  nextMessageId: number;
-  /** 消息 id → 当前正文（整段刷新的前缀差分基准） */
-  contents: Record<string, string>;
-  /** 会话消息列表（撤消息时整表回写） */
-  messages: BusMessage[];
-  /** preview_handle → 该预览对应的消息 id 与所属轮次关联键 */
-  previews: Record<string, { messageId: string; replyCtx?: string }>;
-}
-
-export interface MapContext {
-  /** 会话流键 = AG-UI 的 threadId */
-  streamKey: string;
-  /** 当前轮次 id（RUN_* 事件必带） */
-  runId: string;
-}
-
-/** 本轮收尾信号：终态事件由总线按此落 */
-export type Terminal =
-  | { outcome: "success" }
-  | { outcome: "interrupt"; interrupts: Interrupt[] };
-
-export interface MapResult {
-  state: MapState;
-  events: AgUiEvent[];
-  /** 该帧是否意味着本轮收尾 */
-  terminal?: Terminal;
-}
-
-export function createMapState(): MapState {
-  return { nextMessageId: 1, contents: {}, messages: [], previews: {} };
-}
-
-/** 活动（输入态 / 按钮 / 附件）挂在本轮的活动消息上 */
-export function activityMessageId(ctx: MapContext): string {
-  return `act_${ctx.runId}`;
-}
-
-/** 往消息列表里补一条用户消息（控制台注入时调用） */
-export function appendUserMessage(
-  state: MapState,
-  content: string,
-): { state: MapState; messageId: string } {
-  const id = `msg_${state.nextMessageId}`;
-  return {
-    state: {
-      ...state,
-      nextMessageId: state.nextMessageId + 1,
-      messages: [...state.messages, { id, role: "user", content }],
-      contents: { ...state.contents, [id]: content },
-    },
-    messageId: id,
-  };
-}
-
-function toAguiMessages(messages: BusMessage[]): Message[] {
-  return messages.map((message) => ({
-    id: message.id,
-    role: message.role,
-    content: message.content,
-  }));
-}
-
-function replaceMessageContent(
-  messages: BusMessage[],
-  messageId: string,
-  content: string,
-): BusMessage[] {
-  return messages.map((message) =>
-    message.id === messageId ? { ...message, content } : message,
-  );
-}
+import {
+  activityMessageId,
+  closeMessage,
+  closeOpenMessages,
+  openMessage,
+  replaceMessageContent,
+  toAguiMessages,
+  type MapContext,
+  type MapResult,
+  type MapState,
+} from "./map-state.js";
 
 /**
  * 映射一个 CWIP 入站事件。
@@ -104,6 +29,24 @@ function replaceMessageContent(
  * （arch/08 §4.5 ③），一份原帧存一次即可，逐事件复制会把正文体积翻数倍。
  */
 export function mapCwipEvent(
+  state: MapState,
+  event: CwipEvent,
+  ctx: MapContext,
+): MapResult {
+  const result = mapCwipEventInner(state, event, ctx);
+  if (result.terminal === undefined) {
+    return result;
+  }
+  // 收尾前把还开着的文本消息收掉：AG-UI 不允许消息开着就 RUN_FINISHED
+  const closed = closeOpenMessages(result.state);
+  return {
+    state: closed.state,
+    events: [...closed.events, ...result.events],
+    terminal: result.terminal,
+  };
+}
+
+function mapCwipEventInner(
   state: MapState,
   event: CwipEvent,
   ctx: MapContext,
@@ -156,22 +99,20 @@ function mapPreviewStarted(
     { type: EventType.TEXT_MESSAGE_START, messageId, role: "assistant", rawEvent: event.raw },
     { type: EventType.TEXT_MESSAGE_CONTENT, messageId, delta: event.content },
   ];
-  return {
-    state: {
-      ...state,
-      nextMessageId: state.nextMessageId + 1,
-      contents: { ...state.contents, [messageId]: event.content },
-      messages: [...state.messages, { id: messageId, role: "assistant", content: event.content }],
-      previews: {
-        ...state.previews,
-        [event.previewHandle]: {
-          messageId,
-          ...(event.replyCtx === undefined ? {} : { replyCtx: event.replyCtx }),
-        },
+  const nextState: MapState = {
+    ...state,
+    nextMessageId: state.nextMessageId + 1,
+    contents: { ...state.contents, [messageId]: event.content },
+    messages: [...state.messages, { id: messageId, role: "assistant", content: event.content }],
+    previews: {
+      ...state.previews,
+      [event.previewHandle]: {
+        messageId,
+        ...(event.replyCtx === undefined ? {} : { replyCtx: event.replyCtx }),
       },
     },
-    events,
   };
+  return { state: openMessage(nextState, messageId), events };
 }
 
 /**
@@ -217,17 +158,18 @@ function mapPreviewUpdated(
     { type: EventType.TEXT_MESSAGE_START, messageId: nextMessageId, role: "assistant" },
     { type: EventType.TEXT_MESSAGE_CONTENT, messageId: nextMessageId, delta: event.content },
   ];
+  const rewritten: MapState = {
+    ...state,
+    nextMessageId: state.nextMessageId + 1,
+    contents: { ...state.contents, [messageId]: previous, [nextMessageId]: event.content },
+    messages: [
+      ...state.messages.filter((message) => message.id !== messageId),
+      { id: nextMessageId, role: "assistant", content: event.content },
+    ],
+    previews: { ...state.previews, [event.previewHandle]: { messageId: nextMessageId } },
+  };
   return {
-    state: {
-      ...state,
-      nextMessageId: state.nextMessageId + 1,
-      contents: { ...state.contents, [messageId]: previous, [nextMessageId]: event.content },
-      messages: [
-        ...state.messages.filter((message) => message.id !== messageId),
-        { id: nextMessageId, role: "assistant", content: event.content },
-      ],
-      previews: { ...state.previews, [event.previewHandle]: { messageId: nextMessageId } },
-    },
+    state: openMessage(closeMessage(rewritten, messageId), nextMessageId),
     events,
   };
 }
@@ -249,21 +191,36 @@ function mapMessageDeleted(
   }
   const previews = { ...state.previews };
   delete previews[event.previewHandle];
+  const snapshot: AgUiEvent = {
+    type: EventType.MESSAGES_SNAPSHOT,
+    messages: toAguiMessages(messages),
+    rawEvent: event.raw,
+  };
+  if (messageId === undefined) {
+    return { state: { ...state, messages, contents, previews }, events: [snapshot] };
+  }
+  // 撤掉的消息若还开着，先收尾再回写快照（消息开着时快照/收尾都会被 AG-UI 判非法）
+  const wasOpen = state.openMessages.includes(messageId);
+  const closing: AgUiEvent[] = wasOpen
+    ? [{ type: EventType.TEXT_MESSAGE_END, messageId }]
+    : [];
   return {
-    state: { ...state, messages, contents, previews },
-    events: [
-      {
-        type: EventType.MESSAGES_SNAPSHOT,
-        messages: toAguiMessages(messages),
-        rawEvent: event.raw,
-      },
-    ],
+    state: {
+      ...state,
+      messages,
+      contents,
+      previews,
+      openMessages: closeMessage(state, messageId).openMessages,
+    },
+    events: [...closing, snapshot],
   };
 }
 
 /**
  * 按钮帧：`Data` 带 `perm:` 前缀是权限待批，本轮以 interrupt 收尾；
- * 其余（上游的提问 / 通用按钮）当一条工具调用活动。
+ * 其余（上游的提问 / 通用按钮）当一条活动快照。
+ *
+ * 不落工具调用：上游给不出工具结果，开了不收会让 AG-UI 判「tool calls are still active」。
  */
 function mapButtons(
   state: MapState,
@@ -280,19 +237,13 @@ function mapButtons(
     ];
     return { state, events: [], terminal: { outcome: "interrupt", interrupts } };
   }
-  const toolCallId = `tc_${ctx.runId}_${state.nextMessageId}`;
   const events: AgUiEvent[] = [
-    {
-      type: EventType.TOOL_CALL_START,
-      toolCallId,
-      toolCallName: "buttons",
-      rawEvent: event.raw,
-    },
     {
       type: EventType.ACTIVITY_SNAPSHOT,
       messageId: activityMessageId(ctx),
       activityType: "buttons",
       content: { content: event.content, rows: event.rows },
+      rawEvent: event.raw,
     },
   ];
   return { state, events };

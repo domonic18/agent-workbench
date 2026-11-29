@@ -6,6 +6,7 @@ import {
   LayoutGrid,
   ListChecks,
   LogOut,
+  MessagesSquare,
   Plug,
   Settings,
   Share2,
@@ -31,6 +32,7 @@ const NAV_GROUPS = [
     items: [
       { to: "/overview", label: "总览", icon: LayoutGrid },
       { to: "/tasks", label: "任务", icon: ListChecks },
+      { to: "/sessions", label: "会话", icon: MessagesSquare },
       { to: "/schedules", label: "定时任务", icon: CalendarClock },
     ],
   },
@@ -75,6 +77,11 @@ const PAGE_META: { path: string; title: string; description: string }[] = [
     path: "/schedules",
     title: "定时任务",
     description: "执行机上按计划自动触发的活：频率、下次执行与对应机器人",
+  },
+  {
+    path: "/sessions",
+    title: "会话",
+    description: "与 Agent 的直接对话：发消息、看执行过程、在流里批准或拒绝",
   },
   {
     path: "/delegation",

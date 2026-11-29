@@ -20,7 +20,8 @@ import {
   type AgentConversation,
 } from "../../store/repositories/agent-conversation.js";
 import { readAgentFeishuCredential } from "../../store/repositories/agent-feishu-credential.js";
-import type { PermissionDecision, SessionInputService } from "../input/service.js";
+import type { SessionDecision } from "../../shared/constants.js";
+import type { SessionInputService } from "../input/service.js";
 import { platformSegment } from "../keys/keys.js";
 
 /** 飞书侧来的一条消息（连接器已剥掉 @ 占位符） */
@@ -43,7 +44,7 @@ export interface ManagedFeishuCardAction {
   userId: string;
   streamKey: string;
   interruptId: string;
-  decision: PermissionDecision;
+  decision: SessionDecision;
 }
 
 /**

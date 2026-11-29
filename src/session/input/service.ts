@@ -8,6 +8,7 @@
  * → 上游在线 → 未决待批须先处置 → 注入。
  */
 import type { ResumeEntry } from "@ag-ui/core";
+import type { SessionDecision, SessionOrigin } from "../../shared/constants.js";
 import type { Db } from "../../store/database.js";
 import { findAgentById } from "../../store/repositories/agent.js";
 import {
@@ -47,11 +48,6 @@ export interface SessionUpstream {
     replyCtx?: string | undefined;
   }): boolean;
 }
-
-export type SessionOrigin = "web" | "feishu";
-
-/** 处置取值：与上游 `perm:*` 动作一一对应 */
-export type PermissionDecision = "allow" | "deny" | "allow_all" | "cancel";
 
 export type SessionInputErrorCode =
   | "EMPTY_CONTENT"
@@ -97,7 +93,7 @@ export interface SessionInputOptions {
 export const MAX_CONTENT_LENGTH = 8000;
 
 /** 上游权限动作前缀（arch/08 §3.2：靠按钮 Data 的 `perm:` 前缀判定待批） */
-const PERM_ACTION: Record<PermissionDecision, string> = {
+const PERM_ACTION: Record<SessionDecision, string> = {
   allow: "perm:allow",
   deny: "perm:deny",
   allow_all: "perm:allow_all",
@@ -107,6 +103,8 @@ const PERM_ACTION: Record<PermissionDecision, string> = {
 export interface SessionInputService {
   /** 建一条 Web 起源的会话绑定，返回流键 */
   createWebSession(agentId: string): Promise<{ ok: true; streamKey: string } | { ok: false; error: string; code: SessionInputErrorCode }>;
+  /** 该 Agent 是否连着会话网关（清单页判「连接中断」用） */
+  agentConnected(agentId: string): boolean;
   submitMessage(input: {
     streamKey: string;
     content: string;
@@ -116,7 +114,7 @@ export interface SessionInputService {
   submitDecision(input: {
     streamKey: string;
     interruptId: string;
-    decision: PermissionDecision;
+    decision: SessionDecision;
     origin: SessionOrigin;
     actor?: string | undefined;
   }): Promise<SessionDecisionResult>;
@@ -182,6 +180,9 @@ export function createSessionInputService(options: SessionInputOptions): Session
   }
 
   return {
+    agentConnected(agentId) {
+      return upstream.isConnected(agentId);
+    },
     async createWebSession(agentId) {
       const checked = await checkAgent(agentId, { requireConnected: false });
       if (!checked.ok) {

@@ -7,7 +7,7 @@
 import { randomUUID } from "node:crypto";
 import { EventType, type Event as AgUiEvent, type RunAgentInput } from "@ag-ui/core";
 import type { CwipEvent } from "../cwip/events.js";
-import { createMapState, type MapState, type Terminal } from "./map.js";
+import { createMapState, type MapState, type Terminal } from "./map-state.js";
 
 /** 一轮 */
 export interface BusRun {
