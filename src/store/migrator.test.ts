@@ -86,6 +86,7 @@ describe("runMigrations", () => {
       { version: 21, name: "agent_group" },
       { version: 22, name: "telemetry_retention" },
       { version: 23, name: "system_config" },
+      { version: 24, name: "session_event" },
     ]);
     await db.close();
   });

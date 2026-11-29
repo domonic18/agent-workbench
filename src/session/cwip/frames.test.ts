@@ -63,14 +63,14 @@ describe("CWIP 网关 · 帧分发与出站注入", () => {
     socket.send(JSON.stringify(buttons));
 
     await vi.waitFor(() => {
-      expect(harness.events.filter((event) => event.kind === "permission_requested")).toHaveLength(2);
+      expect(harness.events.filter((event) => event.kind === "buttons")).toHaveLength(2);
     });
     const [first, second] = harness.events.filter(
-      (event): event is Extract<CwipEvent, { kind: "permission_requested" }> =>
-        event.kind === "permission_requested",
+      (event): event is Extract<CwipEvent, { kind: "buttons" }> => event.kind === "buttons",
     );
-    expect(first?.request.id).toBe(second?.request.id);
-    expect(first?.request.actions.allow).toBe("perm:allow");
+    expect(first?.request?.id).toBe(second?.request?.id);
+    expect(first?.request?.actions.allow).toBe("perm:allow");
+    expect(first?.rows).toEqual([[{ Text: "允许", Data: "perm:allow" }]]);
   });
 
   it("少声明 buttons 时待批帧认不出来(降级为无待批)", async () => {
@@ -96,7 +96,7 @@ describe("CWIP 网关 · 帧分发与出站注入", () => {
     await vi.waitFor(() => {
       expect(harness.events.some((event) => event.kind === "reply")).toBe(true);
     });
-    expect(harness.events.some((event) => event.kind === "permission_requested")).toBe(false);
+    expect(harness.events.some((event) => event.kind === "buttons")).toBe(false);
   });
 
   it("少声明 preview 时预览帧不回 preview_ack", async () => {
