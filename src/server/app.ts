@@ -14,6 +14,7 @@ import { createIngestService } from "../domain/work/ingest-service.js";
 import { createWorkerService } from "../domain/work/worker-service.js";
 import { createConsoleTools } from "../mcp/console-tools.js";
 import { healthPayload, type DatabaseStatus } from "../shared/health.js";
+import type { CwipEvent } from "../session/cwip/events.js";
 import type { Db } from "../store/database.js";
 import { requireAllowedHost, resolveAllowedHosts } from "./middleware/host.js";
 import { requireConsoleReadiness } from "./middleware/bootstrap-mode.js";
@@ -41,6 +42,7 @@ import { registerScheduleRoutes } from "./routes/schedules.js";
 import { registerSettingsRoutes } from "./routes/settings.js";
 import { registerMcpRoutes } from "./routes/mcp.js";
 import { registerOverviewRoutes } from "./routes/overview.js";
+import { registerCwipGateway } from "./session/cwip.js";
 import { registerInstallScriptRoute, registerWebRoutes } from "./routes/static.js";
 import { registerStreamRoutes } from "./routes/stream.js";
 import { registerTaskA2aRoutes } from "./routes/task-a2a.js";
@@ -92,6 +94,8 @@ export interface BuildAppOptions {
   webRoot?: string;
   /** 来源白名单(只校验 Host);未注入时不做限制,供路由层测试使用 */
   allowedHosts?: readonly string[];
+  /** CWIP 网关的入站事件出口;缺省只记调试日志,事件总线下游在 M3.13-3 接入 */
+  cwipOnEvent?: (event: CwipEvent) => void;
   /** 置于 TLS 反代之后时置 true:采信 X-Forwarded-Proto,会话 Cookie 才会带上 Secure */
   trustProxy?: boolean;
   now?: () => number;
@@ -181,6 +185,14 @@ export function buildApp(options: BuildAppOptions = {}): FastifyInstance {
     registerWorkAgentRoutes(app, { db, ...timing, ...collab });
     registerStreamRoutes(app, { db, ...timing });
     registerIngestRoutes(app, { db, ...timing, ...collab });
+    // CWIP 网关:cc-connect 以 cloud_web 平台连入的 WS 端点(arch/08 §3)
+    registerCwipGateway(app, {
+      db,
+      onEvent: (event) => {
+        app.log.debug({ kind: event.kind }, "CWIP 入站事件");
+        options.cwipOnEvent?.(event);
+      },
+    });
     if (options.githubWebhookSecret !== undefined) {
       registerWebhookGithubRoutes(app, {
         db,
