@@ -5,7 +5,7 @@
  * 落库与订阅在 service.ts。
  */
 import { randomUUID } from "node:crypto";
-import { EventType, type Event as AgUiEvent } from "@ag-ui/core";
+import { EventType, type Event as AgUiEvent, type RunAgentInput } from "@ag-ui/core";
 import type { CwipEvent } from "../cwip/events.js";
 import { createMapState, type MapState, type Terminal } from "./map.js";
 
@@ -16,6 +16,10 @@ export interface BusRun {
   /** 与上游帧的关联键（= 注入时带的 reply_ctx） */
   replyCtx: string;
   agentId?: string;
+  /** 发起面;写进 metadata.aw 供审计 */
+  origin?: "web" | "feishu";
+  /** 发起人标识（Web 用户 / 飞书 open_id） */
+  actor?: string;
   status: "open" | "finished" | "truncated";
 }
 
@@ -91,13 +95,20 @@ export function canOpenRun(event: { kind: string; active?: boolean }): boolean {
   return !(event.kind === "typing" && event.active === false);
 }
 
-export function runStartedEvent(run: BusRun): AgUiEvent {
+export function runStartedEvent(run: BusRun, input?: RunAgentInput): AgUiEvent {
   return {
     type: EventType.RUN_STARTED,
     threadId: run.streamKey,
     runId: run.runId,
-    input: { threadId: run.streamKey, runId: run.runId, messages: [], tools: [], context: [] },
-    metadata: { aw: { replyCtx: run.replyCtx } },
+    input:
+      input ?? { threadId: run.streamKey, runId: run.runId, messages: [], tools: [], context: [] },
+    metadata: {
+      aw: {
+        replyCtx: run.replyCtx,
+        ...(run.origin === undefined ? {} : { origin: run.origin }),
+        ...(run.actor === undefined ? {} : { actor: run.actor }),
+      },
+    },
   };
 }
 

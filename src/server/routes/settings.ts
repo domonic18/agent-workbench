@@ -5,6 +5,7 @@ import {
   SYSTEM_CONFIG_KEYS,
   type SystemConfigKey,
 } from "../../config/env.js";
+import { CONSOLE_ADMIN } from "../../shared/constants.js";
 import type { Db } from "../../store/database.js";
 import {
   readSystemConfigEntries,
@@ -129,7 +130,7 @@ export function registerSettingsRoutes(app: FastifyInstance, options: SettingsRo
 
       const rows = toConfigRows(input);
       if (rows.length > 0) {
-        await writeSystemConfig(db, rows, now(), "admin");
+        await writeSystemConfig(db, rows, now(), CONSOLE_ADMIN);
       }
 
       return {

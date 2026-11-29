@@ -1,0 +1,87 @@
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { openDatabase, type Db } from "../database.js";
+import {
+  findAgentConversation,
+  listAgentConversations,
+  upsertAgentConversation,
+} from "./agent-conversation.js";
+
+describe("agent_conversation 仓储", () => {
+  let db: Db;
+
+  beforeEach(async () => {
+    db = await openDatabase();
+    await db.run(
+      `INSERT INTO agent (id, machine_id, runtime, project, display_name, secret_hash, status, allowed_targets_json, created_at, updated_at, bootstrap_status)
+       VALUES ('agt_a', NULL, 'claude_code', 'proj', '机器人A', 'hash', 'active', '[]', 0, 0, 'registered')`,
+    );
+  });
+
+  afterEach(async () => {
+    await db.close();
+  });
+
+  it("未登记时查不到", async () => {
+    expect(await findAgentConversation(db, "agt_a")).toBeUndefined();
+  });
+
+  it("写入后可读回,形态与 cc-connect 绑定一并落库", async () => {
+    const record = await upsertAgentConversation(db, {
+      agentId: "agt_a",
+      mode: "managed",
+      ccProject: "proj",
+      ccPlatformName: "console",
+      enabledAt: 100,
+    });
+    expect(record).toEqual({
+      agentId: "agt_a",
+      mode: "managed",
+      ccProject: "proj",
+      ccPlatformName: "console",
+      enabledAt: 100,
+    });
+    expect(await findAgentConversation(db, "agt_a")).toEqual(record);
+  });
+
+  it("切回经典形态保留首次开启时间", async () => {
+    await upsertAgentConversation(db, {
+      agentId: "agt_a",
+      mode: "managed",
+      ccProject: "proj",
+      ccPlatformName: "console",
+      enabledAt: 100,
+    });
+    const back = await upsertAgentConversation(db, {
+      agentId: "agt_a",
+      mode: "classic",
+      ccProject: "proj",
+      ccPlatformName: "console",
+      enabledAt: 500,
+    });
+    expect(back.mode).toBe("classic");
+    expect(back.enabledAt).toBe(100);
+  });
+
+  it("按 Agent 列出", async () => {
+    await upsertAgentConversation(db, {
+      agentId: "agt_a",
+      mode: "managed",
+      ccProject: "proj",
+      ccPlatformName: "console",
+      enabledAt: 1,
+    });
+    expect((await listAgentConversations(db)).map((row) => row.agentId)).toEqual(["agt_a"]);
+  });
+
+  it("Agent 不存在时写不进去(外键约束)", async () => {
+    await expect(
+      upsertAgentConversation(db, {
+        agentId: "agt_missing",
+        mode: "managed",
+        ccProject: "proj",
+        ccPlatformName: "console",
+        enabledAt: 1,
+      }),
+    ).rejects.toThrow();
+  });
+});
