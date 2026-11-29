@@ -26,6 +26,35 @@ export async function readSystemConfigEntries(db: Db): Promise<SystemConfigRecor
   )) as SystemConfigRecord[];
 }
 
+/** 只读指定的几个键:动态键(per-agent 凭据)不必把整表读出来 */
+export async function readSystemConfigKeys(
+  db: Db,
+  keys: readonly string[],
+): Promise<Record<string, string>> {
+  if (keys.length === 0) {
+    return {};
+  }
+  const placeholders = keys.map(() => "?").join(", ");
+  const rows = (await db.all(
+    `SELECT key, value FROM system_config WHERE key IN (${placeholders})`,
+    ...keys,
+  )) as { key: string; value: string }[];
+  const result: Record<string, string> = {};
+  for (const row of rows) {
+    result[row.key] = row.value;
+  }
+  return result;
+}
+
+/** 删指定的键;键不存在不算错 */
+export async function deleteSystemConfig(db: Db, keys: readonly string[]): Promise<void> {
+  if (keys.length === 0) {
+    return;
+  }
+  const placeholders = keys.map(() => "?").join(", ");
+  await db.run(`DELETE FROM system_config WHERE key IN (${placeholders})`, ...keys);
+}
+
 /** upsert 单事务;updatedBy 记录变更者(单管理员当前固定 admin) */
 export async function writeSystemConfig(
   db: Db,

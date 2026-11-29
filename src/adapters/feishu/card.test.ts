@@ -1,7 +1,12 @@
 import type * as Lark from "@larksuiteoapi/node-sdk";
 import { describe, expect, it } from "vitest";
 import type { CapabilitySnapshot } from "./callback.js";
-import { buildApprovalCard, buildCardCallbackResponse, createCardSender } from "./card.js";
+import {
+  buildApprovalCard,
+  buildCardCallbackResponse,
+  createCardSender,
+  type FeishuIdentityResolver,
+} from "./card.js";
 
 const input = {
   capabilityId: "cap_1",
@@ -26,6 +31,14 @@ function fakeClient(response: { code?: number; msg?: string } = { code: 0 }) {
     },
   } as unknown as Lark.Client;
   return { client, calls };
+}
+
+/** 只有一个身份(控制台自己)的解析器 */
+function fixedIdentity(client: Lark.Client): FeishuIdentityResolver {
+  return {
+    resolve: async () => client,
+    any: async () => true,
+  };
 }
 
 describe("buildApprovalCard", () => {
@@ -158,7 +171,7 @@ describe("buildCardCallbackResponse", () => {
 describe("createCardSender", () => {
   it("按 chat_id 投递 interactive 消息", async () => {
     const { client, calls } = fakeClient();
-    const sender = createCardSender(client);
+    const sender = createCardSender(fixedIdentity(client));
 
     await sender.send({ chatId: "oc_1", card: { schema: "2.0" } });
 
@@ -172,8 +185,21 @@ describe("createCardSender", () => {
 
   it("飞书返回非 0 code 时抛错", async () => {
     const { client } = fakeClient({ code: 400, msg: "bad request" });
-    const sender = createCardSender(client);
+    const sender = createCardSender(fixedIdentity(client));
 
     await expect(sender.send({ chatId: "oc_1", card: {} })).rejects.toThrow(/发送审批卡片失败/);
+  });
+
+  it("Agent 身份没配凭据时拒发,不静默用控制台身份发", async () => {
+    const { client, calls } = fakeClient();
+    const sender = createCardSender({
+      resolve: async (agentId) => (agentId === undefined ? client : undefined),
+      any: async () => true,
+    });
+
+    await expect(sender.send({ chatId: "oc_1", card: {}, agentId: "a1" })).rejects.toThrow(
+      /Agent a1 的飞书应用凭据未配置/,
+    );
+    expect(calls).toHaveLength(0);
   });
 });

@@ -9,6 +9,8 @@ export interface OutboxPushPayload {
   card?: unknown;
   text?: string;
   uuid?: string;
+  /** 投递身份:指定 Agent 时用**该 Agent 自己的 bot** 投递(托管形态);省略则用控制台的应用 */
+  agentId?: string;
 }
 
 export interface EnqueuePushInput {
@@ -20,6 +22,8 @@ export interface EnqueuePushInput {
   card?: unknown;
   text?: string;
   uuid?: string;
+  /** 投递身份:见 `OutboxPushPayload.agentId` */
+  agentId?: string;
   now?: number;
 }
 
@@ -41,6 +45,7 @@ export async function enqueuePush(db: Db, input: EnqueuePushInput): Promise<Outb
     ...(input.card === undefined ? {} : { card: input.card }),
     ...(input.text === undefined ? {} : { text: input.text }),
     ...(input.uuid === undefined ? {} : { uuid: input.uuid }),
+    ...(input.agentId === undefined ? {} : { agentId: input.agentId }),
   };
   const payloadJson = JSON.stringify(payload);
   const now = input.now ?? Date.now();

@@ -25,11 +25,12 @@ export function renderSessionText(text: string): SessionTextMessage {
 }
 
 /**
- * 待批卡片：schema 2.0，按钮回调带 interruptId 与处置取值。
- * 回调入口随托管 Agent 的飞书长连接落地（M3.13-4b）。
+ * 待批卡片：schema 2.0，按钮回调带流键、interruptId 与处置取值。
+ * 流键要带上：回调从飞书侧回来时得知道处置的是哪条会话的待批。
  */
 export function renderSessionInterrupt(
   interrupts: readonly Interrupt[],
+  streamKey: string,
 ): SessionInterruptCard {
   const lines = interrupts.map((item) => {
     const text = item.message ?? item.reason;
@@ -53,7 +54,10 @@ export function renderSessionInterrupt(
               text: { tag: "plain_text", content: "允许" },
               type: "primary",
               behaviors: [
-                { type: "callback", value: { interruptId: item.id, decision: "allow" } },
+                {
+                  type: "callback",
+                  value: { streamKey, interruptId: item.id, decision: "allow" },
+                },
               ],
             },
             {
@@ -61,7 +65,10 @@ export function renderSessionInterrupt(
               text: { tag: "plain_text", content: "拒绝" },
               type: "danger",
               behaviors: [
-                { type: "callback", value: { interruptId: item.id, decision: "deny" } },
+                {
+                  type: "callback",
+                  value: { streamKey, interruptId: item.id, decision: "deny" },
+                },
               ],
             },
           ]),

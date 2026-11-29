@@ -218,16 +218,37 @@ export interface CardTarget {
   card?: unknown;
   text?: string;
   uuid?: string;
+  /** 投递身份:指定 Agent 时用**该 Agent 自己的 bot** 投递(托管形态) */
+  agentId?: string;
+}
+
+/**
+ * 投递身份解析:按 Agent 找飞书客户端。
+ * `resolve(undefined)` 是控制台自己的应用;指定 Agent 时用该 Agent 的应用。
+ */
+export interface FeishuIdentityResolver {
+  resolve(agentId: string | undefined): Promise<Lark.Client | undefined>;
+  /** 是否存在任何可用身份;一个都没有时不领取发件箱,待凭据配好后补投 */
+  any(): Promise<boolean>;
 }
 
 export interface CardSender {
   send(target: CardTarget): Promise<void>;
+  available(): Promise<boolean>;
 }
 
 /** 把发件箱载荷投递为卡片或文本播报;业务状态由调用方的发件箱状态机维护 */
-export function createCardSender(client: Lark.Client): CardSender {
+export function createCardSender(identities: FeishuIdentityResolver): CardSender {
   return {
     async send(target) {
+      const client = await identities.resolve(target.agentId);
+      if (client === undefined) {
+        throw new Error(
+          target.agentId === undefined
+            ? "飞书应用凭据未配置"
+            : `Agent ${target.agentId} 的飞书应用凭据未配置`,
+        );
+      }
       const isText = target.text !== undefined;
       const response = await client.im.message.create({
         params: { receive_id_type: "chat_id" },
@@ -240,6 +261,9 @@ export function createCardSender(client: Lark.Client): CardSender {
         },
       });
       ensureOk(response, isText ? "发送协作播报" : "发送审批卡片");
+    },
+    available() {
+      return identities.any();
     },
   };
 }

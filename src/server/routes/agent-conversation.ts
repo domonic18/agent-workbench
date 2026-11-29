@@ -26,6 +26,8 @@ import {
 export interface AgentConversationRoutesOptions {
   db: Db;
   now?: () => number;
+  /** 托管开关变化后重连托管长连接 */
+  onChanged?: () => Promise<void>;
 }
 
 const conversationSchema = z.object({
@@ -82,6 +84,7 @@ export function registerAgentConversationRoutes(
       ccPlatformName: parsed.data.ccPlatformName ?? CONSOLE_PLATFORM,
       enabledAt: now(),
     });
+    await options.onChanged?.();
     return {
       conversation: record,
       guide: managedGuide(record.ccPlatformName),

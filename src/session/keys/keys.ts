@@ -25,13 +25,26 @@ export function webScope(agentId: string): string {
   return `web-${agentId}`;
 }
 
-/** Web 起源会话的流键；控制台生成，两个面用同一把键即同一会话 */
-export function webSessionKey(agentId: string): string {
-  return `${CONSOLE_PLATFORM}:${webScope(agentId)}:${WEB_USER_ID}`;
+/**
+ * Web 起源会话的流键；控制台生成，两个面用同一把键即同一会话。
+ * 第一段是该 Agent 的 cloud_web 平台实例名（默认 `console`），须与 cc-connect 配置一致。
+ */
+export function webSessionKey(agentId: string, platform: string = CONSOLE_PLATFORM): string {
+  return `${platform}:${webScope(agentId)}:${WEB_USER_ID}`;
 }
 
 export function isWebScope(scope: string): boolean {
   return scope.startsWith("web-");
+}
+
+/**
+ * 会话键的平台段：取该 Agent 的 cloud_web 平台实例名，没配就用默认的。
+ * 判定链、Web 建会话、飞书入口三处共用这一份口径，别各写各的。
+ */
+export function platformSegment(ccPlatformName: string | undefined): string {
+  return ccPlatformName === undefined || ccPlatformName === ""
+    ? CONSOLE_PLATFORM
+    : ccPlatformName;
 }
 
 /** 从 scope 段取回 Agent；非 Web 起源的会话没有这一层 */

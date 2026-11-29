@@ -5,7 +5,7 @@
 - **愿景**: 把散落在飞书群、黑板表格、本地脚本里的多 Agent 协作，收进一个可看、可控、可计量的工作台——人能看清 Agent 在干什么，系统能拦住它不该干的事，账上能算清花了多少。
 - **架构**: Node.js + TypeScript + PostgreSQL（同机 Docker Compose，`pg_trgm` + `pgvector`）；控制台容器内监听 `0.0.0.0:8787`、宿主机仅 `127.0.0.1:8787` 暴露（公网入口属部署环境，项目栈不含隧道）；五屏：总览 / 任务 / **会话** / 授权 / 知识（会话屏 `/sessions` 为唯一人机交互面，2026-11-29 新增），外加「接入」组两屏——协作接入（`/agent-access`：两种接入方式对照、接入参数、执行机面板（已上线机器、版本/可升级徽标、待登记项目一键登记，复用 `onboarding/OnlineMachines`——发现到但未注册的项目不再只藏在 `/setup`）、Agent 名册、轮换密钥、签发一次性接入令牌后**弹窗给出「接入包」**（控制台地址+令牌+三步命令一段文本，人整段粘给 Agent）、各客户端就绪配置片段——**明文版**（Claude Code / 通用 MCP / WorkBuddy）与 **env 版**（凭据写成 `${AW_AGENT_SECRET}`，给支持变量展开的客户端，配置文件可进仓库））与 Agent 手册（`/agent-guide`：A2A 协作规范正文、工作区提示词、`SKILL.md` 下载；页头提示 Agent 自己拉的是 `/api/agent-kit/guide` 接口而非网页）
 - **关键约束**:
-  - 产品形态是「控制台 + 飞书」双面并存（**2026-11-29 改判：控制台成为人机会话总线**）：控制台管状态与权力，**并承载与 Agent 的直接会话**（发消息、看执行过程、在流里批准/拒绝）；飞书仍是随手入口。**同一条会话在飞书与 Web 是两个面**：飞书发起时飞书回显、Web 同步出现同一执行过程；Web 发起时飞书同步出现。**对托管 Agent，控制台接管其飞书入口**（cc-connect 项目把 `platforms` 从 `feishu` 换成 `cloud_web` 指向控制台网关）；**经典形态 Agent 的飞书链路完全不变**，托管按 Agent 逐个开关。**会话内容不经采集器上报**——控制台直接持有会话句柄并主动推送，采集器仍是事后观测通道，两条链路互不冒充。**一条会话只跑一次**，不得为补齐 Web 侧过程而并行重跑 Agent。**Web 不是后门**：Web 输入与飞书输入走同一条判定链。**不做通用 IM**：不接 20+ 渠道、不做长文协作编辑、不做跨组织账号。详见 docs/arch/08、docs/requirement/01 US-16
+  - 产品形态是「控制台 + 飞书」双面并存（**2026-11-29 改判：控制台成为人机会话总线**）：控制台管状态与权力，**并承载与 Agent 的直接会话**（发消息、看执行过程、在流里批准/拒绝）；飞书仍是随手入口。**同一条会话在飞书与 Web 是两个面**：飞书发起时飞书回显、Web 同步出现同一执行过程；Web 发起时飞书同步出现。**对托管 Agent，控制台接管其飞书入口**（cc-connect 项目把 `platforms` 从 `feishu` 换成 `cloud_web` 指向控制台网关；控制台持有该 Agent 的飞书应用凭据，存 `system_config` 动态键、**只写不读**，会话回复由该 Agent 自己的 bot 投递）；**经典形态 Agent 的飞书链路完全不变**，托管按 Agent 逐个开关。**会话内容不经采集器上报**——控制台直接持有会话句柄并主动推送，采集器仍是事后观测通道，两条链路互不冒充。**一条会话只跑一次**，不得为补齐 Web 侧过程而并行重跑 Agent。**Web 不是后门**：Web 输入与飞书输入走同一条判定链。**不做通用 IM**：不接 20+ 渠道、不做长文协作编辑、不做跨组织账号。详见 docs/arch/08、docs/requirement/01 US-16
   - 事实源在控制台 PostgreSQL（work_item / work_trigger / worker_inbox / task / a2a_message / capability / agent_run）；WorkItem 的 Mandate 与 Task/Run 分离，Assignment/Input/Handback 不冒充 A2A；**不使用飞书黑板，不做投影**
   - 控制台容器内监听 `0.0.0.0:8787`，宿主机仅通过 `127.0.0.1:8787` 发布，不自己处理 TLS；提供 `/healthz`；**公网入口由部署环境自备**（2026-11-09 裁决：项目面向开源、不假设用户用 frp，compose 只起 console + postgres 两件套；当前实例经部署机上独立运维的 frpc + nginx 暴露，与仓库无关）
   - 会话 Cookie 的 `Secure` 标记**按请求逐次判断**（控制台自身走 http，一刀切加 `Secure` 会让明文链路的登录被浏览器拒收、静默失效）：`AW_TRUST_PROXY=1` 才采信可信代理（回环 / 私网网段）的 `X-Forwarded-Proto`；基础安全响应头（`nosniff` / `X-Frame-Options` / `Referrer-Policy` / `Permissions-Policy`）由应用统一下发，**HSTS 归 TLS 终结点**。公网入口的 nginx 已终止 TLS，但**尚未下发 `X-Forwarded-Proto`**，补上 `proxy_set_header X-Forwarded-Proto $scheme;` 后 `Secure` 自动生效（控制台侧不用再改）
@@ -26,7 +26,7 @@
 
 **⚠️ 执行任何任务前,先读本文件;涉及哪一层,再读 docs/ 对应 arch 文档(按需,勿全量加载)。**
 
-- `src/` 服务端源码(server / application / domain / reliability / store / adapters / session / mcp / config / shared);技术选型定稿后各一级目录建专属 CLAUDE.md,在该目录工作前先读;`src/mcp/` 是控制台远程 MCP 协议层,判定仍取 `src/domain/capability/`，不含执行机 proxy;`src/session/` 是人机会话总线(CWIP 网关 / AG-UI 事件总线 / 双面扇出 / 会话键),见 docs/arch/08
+- `src/` 服务端源码(server / application / domain / reliability / store / adapters / session / mcp / config / shared);技术选型定稿后各一级目录建专属 CLAUDE.md,在该目录工作前先读;`src/mcp/` 是控制台远程 MCP 协议层,判定仍取 `src/domain/capability/`，不含执行机 proxy;`src/session/` 是人机会话总线(CWIP 网关 / AG-UI 事件总线 / 双面扇出 / 托管飞书入口 / 会话键),见 docs/arch/08
 - `web/` React SPA 源码(pages / components / api / stores / shared),产物 `dist/` 由后端同源托管
 - `collector/` aw-node 采集模块源码；与调度模块共同构建每机单一 aw-node 产物，与 `src/shared` 共享协议类型
 - `scripts/` 运维与工具脚本(备份等)
