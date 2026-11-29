@@ -6,6 +6,7 @@ import type {
   OutboxStatus as DeliveryStatus,
   KnowledgeEmbeddingStatus,
   KnowledgeStatus,
+  SessionOrigin,
   TaskEventKind,
   TaskOrigin,
   TaskStage,
@@ -103,6 +104,17 @@ export const TASK_EVENT_LABEL: Record<TaskEventKind, string> = {
   rework: "返工",
   completed: "完成",
   failed: "失败",
+};
+
+/** 会话起源：哪一面发起的这条会话（arch/03 §4.11） */
+export const SESSION_ORIGIN_LABEL: Record<SessionOrigin, string> = {
+  web: "Web 发起",
+  feishu: "飞书发起",
+};
+
+export const SESSION_ORIGIN_TONE: Record<SessionOrigin, Tone> = {
+  web: "info",
+  feishu: "muted",
 };
 
 export const A2A_INTENT_LABEL: Record<A2aIntent, string> = {

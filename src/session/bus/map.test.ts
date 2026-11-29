@@ -1,7 +1,8 @@
 import { describe, expect, it } from "vitest";
 import { EventType } from "@ag-ui/core";
 import type { CwipEvent } from "../cwip/events.js";
-import { createMapState, mapCwipEvent, type MapContext } from "./map.js";
+import { createMapState, type MapContext } from "./map-state.js";
+import { mapCwipEvent } from "./map.js";
 
 const ctx: MapContext = { streamKey: "console:s:u1", runId: "run-1" };
 
@@ -116,9 +117,24 @@ describe("CWIP → AG-UI 映射", () => {
       raw: { type: "delete_message", session_key: "console:s:u1", preview_handle: "ph-1" },
     }, ctx);
 
-    expect(deleted.events[0]?.type).toBe(EventType.MESSAGES_SNAPSHOT);
-    const snapshot = deleted.events[0] as { messages: { id: string }[] };
+    expect(deleted.events[0]?.type).toBe(EventType.TEXT_MESSAGE_END);
+    expect(deleted.events[1]?.type).toBe(EventType.MESSAGES_SNAPSHOT);
+    const snapshot = deleted.events[1] as { messages: { id: string }[] };
     expect(snapshot.messages).toEqual([]);
+  });
+
+  it("撤掉没开过的消息不补收尾事件", () => {
+    const deleted = mapCwipEvent(createMapState(), {
+      kind: "message_deleted",
+      agentId: "ag-1",
+      sessionKey: "console:s:u1",
+      previewHandle: "ph-1",
+      raw: { type: "delete_message", session_key: "console:s:u1", preview_handle: "ph-1" },
+    }, ctx);
+
+    expect(deleted.events.map((event) => event.type)).toEqual([
+      EventType.MESSAGES_SNAPSHOT,
+    ]);
   });
 
   it("权限待批映射为本轮 interrupt 结局", () => {
@@ -152,7 +168,57 @@ describe("CWIP → AG-UI 映射", () => {
     });
   });
 
-  it("非权限按钮落一条工具调用活动", () => {
+  it("收尾前把还开着的文本消息收掉(AG-UI 不允许消息开着就 RUN_FINISHED)", () => {
+    const started = mapCwipEvent(createMapState(), previewStarted("过程正文"), ctx);
+    const stopped = mapCwipEvent(
+      started.state,
+      {
+        kind: "typing",
+        agentId: "ag-1",
+        sessionKey: "console:s:u1",
+        replyCtx: "rc-1",
+        active: false,
+        raw: { type: "typing_stop", session_key: "console:s:u1" },
+      },
+      ctx,
+    );
+
+    expect(stopped.events.map((event) => event.type)).toEqual([
+      EventType.TEXT_MESSAGE_END,
+      EventType.ACTIVITY_SNAPSHOT,
+    ]);
+    expect(stopped.terminal).toEqual({ outcome: "success" });
+  });
+
+  it("待批收尾时也先收掉开着的文本消息", () => {
+    const started = mapCwipEvent(createMapState(), previewStarted("过程正文"), ctx);
+    const pending = mapCwipEvent(
+      started.state,
+      {
+        kind: "buttons",
+        agentId: "ag-1",
+        sessionKey: "console:s:u1",
+        replyCtx: "rc-1",
+        content: "是否允许执行工具",
+        rows: [[{ Text: "允许", Data: "perm:allow" }]],
+        request: { id: "perm_1", message: "是否允许执行工具", actions: { allow: "perm:allow" } },
+        raw: {
+          type: "buttons",
+          session_key: "console:s:u1",
+          content: "是否允许执行工具",
+          buttons: [[{ Text: "允许", Data: "perm:allow" }]],
+        },
+      },
+      ctx,
+    );
+
+    expect(pending.events.map((event) => event.type)).toEqual([
+      EventType.TEXT_MESSAGE_END,
+    ]);
+    expect(pending.terminal?.outcome).toBe("interrupt");
+  });
+
+  it("非权限按钮落一条活动快照", () => {
     const result = mapCwipEvent(
       createMapState(),
       {
@@ -173,7 +239,6 @@ describe("CWIP → AG-UI 映射", () => {
     );
 
     expect(result.events.map((event) => event.type)).toEqual([
-      EventType.TOOL_CALL_START,
       EventType.ACTIVITY_SNAPSHOT,
     ]);
     expect(result.terminal).toBeUndefined();

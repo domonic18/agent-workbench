@@ -81,6 +81,9 @@ function fakeInput() {
       async createWebSession() {
         throw new Error("不该被调用");
       },
+      agentConnected() {
+        return true;
+      },
       async submitMessage(input: {
         streamKey: string;
         content: string;

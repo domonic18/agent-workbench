@@ -13,8 +13,8 @@
 
 - `cwip/` - cc-connect `cloud_web` 平台的网关侧：帧契约（`protocol.ts`）、
   纯函数编解码（`codec.ts`）、入站事件（`events.ts`）、网关状态机（`gateway.ts`）。
-- `bus/` - AG-UI 事件总线：映射（`map.ts`）、待批模型（`interrupts.ts`）、
-  轮次归属（`run.ts`）、去重键（`frame-key.ts`）、总线（`service.ts`）、组帧契约（`wire.ts`）。
+- `bus/` - AG-UI 事件总线：映射状态（`map-state.ts`）、映射（`map.ts`）、待批模型（`interrupts.ts`）、
+  轮次归属（`run.ts`）、去重键（`frame-key.ts`）、订阅扇出（`subscribers.ts`）、总线（`service.ts`）、组帧契约（`wire.ts`）。
 - `keys/` - 会话键（`{platform}:{scope}:{user_id}`）的构造与解析。
 - `input/` - 输入路径：判定链 → 开轮 → 注入上游；待批处置 → resume → 回注。
 - `fanout/` - 扇出：会话事件 → 飞书消息（`render.ts`）→ 既有发件箱（`feishu.ts`）。
@@ -56,6 +56,11 @@
 - **收尾信号只有两个**：`buttons` 带 `perm:` 前缀（interrupt 结局）与 `typing_stop`
   （success 结局）。`reply` **不是**收尾信号——长答复会被上游切成多个分片。
 - **截断流不补终态**：上游断开且该轮没有终态时，不落 `RUN_FINISHED`。
+- **消息必须先收尾再收轮**：AG-UI 客户端校验 `RUN_FINISHED` 时不得有未收尾的
+  文本消息 / 工具调用。预览消息天然「开了不关」，映射层用 `MapState.openMessages`
+  记着还开着哪些，**撤消息时先补 `TEXT_MESSAGE_END`**、**收轮前把开着的逐个收掉**。
+- **不落开了不收的工具调用**：上游给不出工具结果，`buttons` 的非权限分支只落
+  `ACTIVITY_SNAPSHOT`。
 - `RUN_STARTED` / `RUN_FINISHED` **必带 `threadId`**（= 会话流键）与 `runId`。
 - 事件**一帧一个**，`seq` 放 `metadata.aw`（事件顶层是封闭对象，不能塞未知成员）；
   `rawEvent` 存原帧且**一份原帧只挂一个事件**。

@@ -229,9 +229,9 @@ describe("扇出到飞书", () => {
     expect(rows).toHaveLength(1);
     const payload = JSON.parse(rows[0]!.payloadJson) as { text: string };
     expect(payload.text).toBe("最终答复");
-    // 幂等键按正文收尾那条事件的序号
+    // 幂等键按正文收尾那条事件的序号（撤预览那条收尾排在前面，取最后一条）
     const end = await db.get<{ seq: number }>(
-      `SELECT seq FROM session_event WHERE stream_key = ? AND type = 'TEXT_MESSAGE_END'`,
+      `SELECT seq FROM session_event WHERE stream_key = ? AND type = 'TEXT_MESSAGE_END' ORDER BY seq DESC LIMIT 1`,
       STREAM_KEY,
     );
     expect(rows[0]!.idempotencyKey).toBe(`session:${STREAM_KEY}:${end?.seq}`);

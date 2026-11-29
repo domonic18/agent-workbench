@@ -53,12 +53,13 @@ export function registerSessionRoutes(app: FastifyInstance, options: SessionRout
   const session = requireSession(db, now);
   const writeGuards = [session, requireCsrf(), requireIdempotencyKey()];
 
-  /** 会话清单：按最近活跃排序 */
+  /** 会话清单：按最近活跃排序，带状态与未决待批数 */
   app.get("/api/sessions", { preHandler: session }, async (request) => {
     const query = request.query as { agentId?: string };
     const rows = await listSessionConversations(db, {
       ...(query.agentId === undefined ? {} : { agentId: query.agentId }),
     });
+    const pending = await bus.pendingInterruptCounts(rows.map((row) => row.streamKey));
     return {
       items: rows.map((row) => ({
         streamKey: row.streamKey,
@@ -66,6 +67,9 @@ export function registerSessionRoutes(app: FastifyInstance, options: SessionRout
         origin: row.origin,
         chatId: row.chatId,
         updatedAt: row.updatedAt,
+        running: bus.latestRunStatus(row.streamKey) === "running",
+        pendingInterrupts: pending.get(row.streamKey) ?? 0,
+        connected: input.agentConnected(row.agentId),
       })),
     };
   });

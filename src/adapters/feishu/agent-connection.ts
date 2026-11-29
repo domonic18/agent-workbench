@@ -12,7 +12,7 @@ import type {
   ManagedFeishuConnector,
   ManagedFeishuLogger,
 } from "../../session/feishu/managed.js";
-import type { PermissionDecision } from "../../session/input/service.js";
+import type { SessionDecision } from "../../shared/constants.js";
 
 interface RawMention {
   key?: string;
@@ -114,7 +114,7 @@ export function shouldTrigger(
   return mentions.some((mention) => mention.id?.open_id === botOpenId);
 }
 
-function toPermissionDecision(value: unknown): PermissionDecision | undefined {
+function toPermissionDecision(value: unknown): SessionDecision | undefined {
   if (value === "allow" || value === "deny" || value === "allow_all" || value === "cancel") {
     return value;
   }

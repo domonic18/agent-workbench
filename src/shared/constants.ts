@@ -196,6 +196,14 @@ export const KNOWLEDGE_INDEX = {
 /** 控制台会话寿命(01 §3 注:刻意收紧为 12 小时,不采纳需求的 7 天滑动) */
 export const SESSION_TTL_MS = 12 * 60 * 60 * 1000;
 
+/** 会话起源面(arch/08 §4.1):Web 发起还是飞书发起；两侧共用一处，不各写一份 */
+export const SESSION_ORIGINS = ["web", "feishu"] as const;
+export type SessionOrigin = (typeof SESSION_ORIGINS)[number];
+
+/** 待批处置取值(arch/08 §3.2)；与上游 `perm:*` 动作一一对应 */
+export const SESSION_DECISIONS = ["allow", "deny", "allow_all", "cancel"] as const;
+export type SessionDecision = (typeof SESSION_DECISIONS)[number];
+
 /**
  * 审计主体两个身份,别混用:
  * - `CONSOLE_ACTOR`:控制台系统自身发起(如代 Agent 申请授权)
