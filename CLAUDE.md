@@ -3,9 +3,9 @@
 ## 1. 项目概览
 
 - **愿景**: 把散落在飞书群、黑板表格、本地脚本里的多 Agent 协作，收进一个可看、可控、可计量的工作台——人能看清 Agent 在干什么，系统能拦住它不该干的事，账上能算清花了多少。
-- **架构**: Node.js + TypeScript + PostgreSQL（同机 Docker Compose，`pg_trgm` + `pgvector`）；控制台容器内监听 `0.0.0.0:8787`、宿主机仅 `127.0.0.1:8787` 暴露（公网入口属部署环境，项目栈不含隧道）；四屏：总览 / 任务 / 授权 / 知识，外加「接入」组两屏——协作接入（`/agent-access`：两种接入方式对照、接入参数、执行机面板（已上线机器、版本/可升级徽标、待登记项目一键登记，复用 `onboarding/OnlineMachines`——发现到但未注册的项目不再只藏在 `/setup`）、Agent 名册、轮换密钥、签发一次性接入令牌后**弹窗给出「接入包」**（控制台地址+令牌+三步命令一段文本，人整段粘给 Agent）、各客户端就绪配置片段——**明文版**（Claude Code / 通用 MCP / WorkBuddy）与 **env 版**（凭据写成 `${AW_AGENT_SECRET}`，给支持变量展开的客户端，配置文件可进仓库））与 Agent 手册（`/agent-guide`：A2A 协作规范正文、工作区提示词、`SKILL.md` 下载；页头提示 Agent 自己拉的是 `/api/agent-kit/guide` 接口而非网页）
+- **架构**: Node.js + TypeScript + PostgreSQL（同机 Docker Compose，`pg_trgm` + `pgvector`）；控制台容器内监听 `0.0.0.0:8787`、宿主机仅 `127.0.0.1:8787` 暴露（公网入口属部署环境，项目栈不含隧道）；五屏：总览 / 任务 / **会话** / 授权 / 知识（会话屏 `/sessions` 为唯一人机交互面，2026-11-29 新增），外加「接入」组两屏——协作接入（`/agent-access`：两种接入方式对照、接入参数、执行机面板（已上线机器、版本/可升级徽标、待登记项目一键登记，复用 `onboarding/OnlineMachines`——发现到但未注册的项目不再只藏在 `/setup`）、Agent 名册、轮换密钥、签发一次性接入令牌后**弹窗给出「接入包」**（控制台地址+令牌+三步命令一段文本，人整段粘给 Agent）、各客户端就绪配置片段——**明文版**（Claude Code / 通用 MCP / WorkBuddy）与 **env 版**（凭据写成 `${AW_AGENT_SECRET}`，给支持变量展开的客户端，配置文件可进仓库））与 Agent 手册（`/agent-guide`：A2A 协作规范正文、工作区提示词、`SKILL.md` 下载；页头提示 Agent 自己拉的是 `/api/agent-kit/guide` 接口而非网页）
 - **关键约束**:
-  - 产品形态是「控制台 + 飞书」双面并存：控制台管状态与权力，飞书管说话与拍板；控制台不承担 IM 功能
+  - 产品形态是「控制台 + 飞书」双面并存（**2026-11-29 改判：控制台成为人机会话总线**）：控制台管状态与权力，**并承载与 Agent 的直接会话**（发消息、看执行过程、在流里批准/拒绝）；飞书仍是随手入口。**同一条会话在飞书与 Web 是两个面**：飞书发起时飞书回显、Web 同步出现同一执行过程；Web 发起时飞书同步出现。**对托管 Agent，控制台接管其飞书入口**（cc-connect 项目把 `platforms` 从 `feishu` 换成 `cloud_web` 指向控制台网关）；**经典形态 Agent 的飞书链路完全不变**，托管按 Agent 逐个开关。**会话内容不经采集器上报**——控制台直接持有会话句柄并主动推送，采集器仍是事后观测通道，两条链路互不冒充。**一条会话只跑一次**，不得为补齐 Web 侧过程而并行重跑 Agent。**Web 不是后门**：Web 输入与飞书输入走同一条判定链。**不做通用 IM**：不接 20+ 渠道、不做长文协作编辑、不做跨组织账号。详见 docs/arch/08、docs/requirement/01 US-16
   - 事实源在控制台 PostgreSQL（work_item / work_trigger / worker_inbox / task / a2a_message / capability / agent_run）；WorkItem 的 Mandate 与 Task/Run 分离，Assignment/Input/Handback 不冒充 A2A；**不使用飞书黑板，不做投影**
   - 控制台容器内监听 `0.0.0.0:8787`，宿主机仅通过 `127.0.0.1:8787` 发布，不自己处理 TLS；提供 `/healthz`；**公网入口由部署环境自备**（2026-11-09 裁决：项目面向开源、不假设用户用 frp，compose 只起 console + postgres 两件套；当前实例经部署机上独立运维的 frpc + nginx 暴露，与仓库无关）
   - 会话 Cookie 的 `Secure` 标记**按请求逐次判断**（控制台自身走 http，一刀切加 `Secure` 会让明文链路的登录被浏览器拒收、静默失效）：`AW_TRUST_PROXY=1` 才采信可信代理（回环 / 私网网段）的 `X-Forwarded-Proto`；基础安全响应头（`nosniff` / `X-Frame-Options` / `Referrer-Policy` / `Permissions-Policy`）由应用统一下发，**HSTS 归 TLS 终结点**。公网入口的 nginx 已终止 TLS，但**尚未下发 `X-Forwarded-Proto`**，补上 `proxy_set_header X-Forwarded-Proto $scheme;` 后 `Secure` 自动生效（控制台侧不用再改）
@@ -35,7 +35,7 @@
 - `workspace/` 宿主机持久化数据（PostgreSQL 数据与备份、采集缓冲），gitignore 不入库；新基线从空库与空知识目录开始，旧 SQLite 与旧知识文件只归档、不导入
 
 工程入口:pnpm workspace(根包 + `web/` + `collector/`)、TypeScript、ESLint、Vitest;命令统一走 `Makefile`,`make check` 是唯一质量闸门。
-- 文档:requirement/(需求基准) arch/(终态方案) arch/diagrams/(架构图与流程图) plan/development-plan.md(状态真相源) + plan/tasks/(M0~M4 任务清单，含 M3.8/M3.9/M3.10/M3.12，只描述任务与依赖，不记进度) reference/(外部文档快照，不参与需求裁决)。**plan/ 只放计划安排**：方案与裁决回写 arch，图示回写 arch/diagrams
+- 文档:requirement/(需求基准) arch/(终态方案) arch/diagrams/(架构图与流程图) plan/development-plan.md(状态真相源) + plan/tasks/(M0~M4 任务清单，含 M3.8/M3.9/M3.10/M3.12，只描述任务与依赖，不记进度) reference/(外部文档快照，不参与需求裁决)。**plan/ 只放计划安排**：方案与裁决回写 arch，图示回写 arch/diagrams。**plan/ 是过渡性文档，只留本机不入库**（2026-11-29 裁决，.gitignore 收口 docs/plan/）——终态结论必须落 arch/ 与 requirement/ 才算数
 
 **共享边界**:`src/shared` 只放服务端与 aw-node 共用的协议类型、错误码、常量(web 以路径别名引用,不复制);`web/src/shared` 只放纯前端的展示映射与格式化。禁止两侧各维护一份业务枚举。
 
@@ -45,14 +45,15 @@
 | 总体架构（部署 / 选型 / 目录 / 数据流） | docs/arch/00 |
 | 后端服务（API / 远程控制类 MCP / A2A / 发件箱 / SSE / 确定性 Router） | docs/arch/01 |
 | 数据服务（PostgreSQL 表设计 / 事件日志 / 迁移 / 备份） | docs/arch/02 |
-| 前端（四屏 / 路由 / 实时订阅 / 移动适配） | docs/arch/03 |
+| 前端（五屏 / 路由 / 实时订阅 / 移动适配 / 会话屏） | docs/arch/03 |
 | aw-node 执行面（采集断点续读 / 推送 / 缓冲 / 调度 / 部署） | docs/arch/04 |
 | 授权与闸门（能力模型 / Teleport / 审批 / 自有控制工具策略） | docs/arch/05 |
 | 架构评审（历史缺口与裁决；旧方案可能已被新裁决 supersede） | docs/arch/06 |
 | 工程目录与维护约定 | docs/arch/07 |
+| **人机会话总线（经典/托管形态 / CWIP 网关 / AG-UI 事件契约 / 双面扇出）** | **docs/arch/08** |
 | 架构图与流程图（自包含 HTML；用 archify skill 出图，交付物放此目录） | docs/arch/diagrams/ |
 | 发布与回滚手册（流水线 / deploy.sh / 回滚 / 排障） | docs/deployment-runbook.md |
-| 里程碑任务清单（开工前看对应 Mx） | docs/plan/tasks/ |
+| 里程碑任务清单（开工前看对应 Mx；**本机文件，不入库**） | docs/plan/tasks/ |
 
 ## 3. 通用编码规范与 AI 指令
 
@@ -64,6 +65,8 @@
 - e2e/联测脚本:无 body 的 POST 不要带 `content-type: application/json`——Fastify 以 400 拒空 body,失败响应形状错位会伪装成下游故障(s9 曾把坏 Bearer 掩护成假 401);依赖响应字段前先断言 HTTP 状态码。**联测脚本自建的 Agent 必须跑完即删**(用 `e2e/lib/cleanup.mjs`),否则库里攒测试垃圾淹没总览与路由注册表。
 - **单元测试库会残留**:每个测试文件自建 `aw_test_*` 随机库,正常由 `createTestDatabase` 的 close() 销毁;文件中途失败或 worker 被回收时删不掉,残留越积越多会把 PG 目录撑大、`CREATE DATABASE` 变慢、跑批超时——2026-11-09 曾积到 3405 个残留库,`make check` 直接假红。`vitest.config.ts` 的 globalSetup（`src/store/test-db-gc.ts`）每跑批前回收**早于 1 小时**的残留库;看到 `[test-db-gc] 回收陈旧测试库 N 个` 是正常自愈,不必手工处理。
 - 前端:样式统一走 **Tailwind CSS v3**(2026-11-26 裁决,CSS Modules 已清零):设计令牌仍是 `web/src/global.css` 的 CSS 变量,经 `web/tailwind.config.ts` 映射成工具类;类拼接用 `web/src/lib/utils.ts` 的 `cn()`;跨组件复用的样式常量收敛成 TS 模块(如 `task/shared.ts`、`markdown/markdown.ts`)。不写死颜色/间距/字号,不在组件里新造按钮与表格 class;基元不得 import `api/` 层。详见 docs/arch/03 §10。
+- 会话屏(2026-11-29):用 `@assistant-ui/react` 的**无样式原语**,皮肤用本项目 Tailwind v3 令牌自绘,**不引其自带主题、不产生第二套 token 体系**;assistant-ui 的 runtime adapter / AG-UI 事件解码 / WS 连接**只允许出现在 `web/src/components/session/`**,`pages/` 不出现 assistant-ui 类型。传输自写 **AG-UI over WebSocket**(官方 `@ag-ui/client` 只有 SSE、无续传),runtime 用 `useAgUiRuntime` + **自写 `AbstractAgent` 子类**(`AbstractAgent` 只有一个抽象方法 `run(input): Observable<BaseEvent>`,是官方支持的扩展点)。**待批按 AG-UI interrupt / resume 建模**(用 `useAgUiInterrupts` / `useAgUiSubmitInterruptResponses`,不自造待批对象)。传输绑定契约:**一帧一个 AG-UI 事件对象**、续传游标 `seq` 放事件 `metadata`、原始 CWIP 帧放 `rawEvent`、**断流不补终态**(见 docs/arch/03 §4.11、docs/arch/08 §4.5)。
+- **会话层的保真上限按上游实际能力写**(2026-11-29 复核):托管通道用 cc-connect `cloud_web` 平台,**该平台没有富卡片**——工具与思考是**过程文本行**,不承诺结构化工具调用卡、token 级逐字增量与入参原文展开;结构化信号走上游 PR 路径(复用其既有 `BuildProgressCardPayloadV2` 载荷机制),网关解码器两态兼容,落地后前端不改即升级。**协议事实源钉上游 commit**(该平台在上游 CHANGELOG 仍属 Unreleased),升级 cc-connect 必须重新核对 arch/08 §3 的事实表。
 - 状态只更新 plan/development-plan.md,不回填过程。
 
 ### CodeReview(每轮迭代完成后必须执行)
