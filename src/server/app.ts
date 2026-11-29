@@ -43,6 +43,7 @@ import { registerSettingsRoutes } from "./routes/settings.js";
 import { registerMcpRoutes } from "./routes/mcp.js";
 import { registerOverviewRoutes } from "./routes/overview.js";
 import { registerCwipGateway } from "./session/cwip.js";
+import { registerSessionBus } from "./session/bus.js";
 import { registerInstallScriptRoute, registerWebRoutes } from "./routes/static.js";
 import { registerStreamRoutes } from "./routes/stream.js";
 import { registerTaskA2aRoutes } from "./routes/task-a2a.js";
@@ -94,7 +95,7 @@ export interface BuildAppOptions {
   webRoot?: string;
   /** 来源白名单(只校验 Host);未注入时不做限制,供路由层测试使用 */
   allowedHosts?: readonly string[];
-  /** CWIP 网关的入站事件出口;缺省只记调试日志,事件总线下游在 M3.13-3 接入 */
+  /** CWIP 网关的入站事件旁路出口;主链路是会话事件总线 */
   cwipOnEvent?: (event: CwipEvent) => void;
   /** 置于 TLS 反代之后时置 true:采信 X-Forwarded-Proto,会话 Cookie 才会带上 Secure */
   trustProxy?: boolean;
@@ -186,10 +187,15 @@ export function buildApp(options: BuildAppOptions = {}): FastifyInstance {
     registerStreamRoutes(app, { db, ...timing });
     registerIngestRoutes(app, { db, ...timing, ...collab });
     // CWIP 网关:cc-connect 以 cloud_web 平台连入的 WS 端点(arch/08 §3)
+    // 入站事件先进会话事件总线(AG-UI 事件流落库),再走旁路出口
+    const sessionBus = registerSessionBus(app, { db });
     registerCwipGateway(app, {
       db,
       onEvent: (event) => {
         app.log.debug({ kind: event.kind }, "CWIP 入站事件");
+        void sessionBus.ingest(event).catch((error: unknown) => {
+          app.log.error({ error }, "会话事件落库失败");
+        });
         options.cwipOnEvent?.(event);
       },
     });

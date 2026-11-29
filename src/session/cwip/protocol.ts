@@ -104,6 +104,7 @@ export const cwipCapabilitiesChangedSchema = z.looseObject({
 export const cwipAttachmentSchema = z.looseObject({
   type: z.enum(["image", "file", "audio"]),
   session_key: z.string().min(1),
+  reply_ctx: z.string().optional(),
   data: z.string(),
   mime_type: z.string().optional(),
   file_name: z.string().optional(),
@@ -141,6 +142,7 @@ export type CwipReplyFrame = z.infer<typeof cwipReplySchema>;
 export type CwipPreviewStartFrame = z.infer<typeof cwipPreviewStartSchema>;
 export type CwipUpdateMessageFrame = z.infer<typeof cwipUpdateMessageSchema>;
 export type CwipButtonsFrame = z.infer<typeof cwipButtonsSchema>;
+export type CwipButton = z.infer<typeof cwipButtonSchema>;
 export type CwipTypingFrame = z.infer<typeof cwipTypingSchema>;
 export type CwipDeleteMessageFrame = z.infer<typeof cwipDeleteMessageSchema>;
 export type CwipCapabilitiesChangedFrame = z.infer<typeof cwipCapabilitiesChangedSchema>;

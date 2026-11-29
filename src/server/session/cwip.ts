@@ -15,7 +15,7 @@ export const CWIP_PATH = "/bridge/cwip";
 
 declare module "fastify" {
   interface FastifyInstance {
-    /** CWIP 网关；仅在注入 db 的应用里存在（事件总线下游在 M3.13-3 接入） */
+    /** CWIP 网关;仅在注入 db 的应用里存在 */
     cwipGateway?: CwipGateway;
   }
 }

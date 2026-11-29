@@ -99,15 +99,14 @@ function handleButtons(
     return;
   }
   const request = readPermissionRequest(frame);
-  if (request === undefined) {
-    return;
-  }
   ctx.emit({
-    kind: "permission_requested",
+    kind: "buttons",
     agentId: connection.identity.agentId,
     sessionKey: frame.session_key,
     ...(frame.reply_ctx === undefined ? {} : { replyCtx: frame.reply_ctx }),
-    request,
+    content: frame.content,
+    rows: frame.buttons,
+    ...(request === undefined ? {} : { request }),
     raw: frame,
   });
 }
@@ -151,6 +150,7 @@ export function dispatchFrame(
         kind: "typing",
         agentId: connection.identity.agentId,
         sessionKey: frame.session_key,
+        ...(frame.reply_ctx === undefined ? {} : { replyCtx: frame.reply_ctx }),
         active: frame.type === "typing_start",
         raw: frame,
       });
@@ -180,6 +180,7 @@ export function dispatchFrame(
         kind: "attachment",
         agentId: connection.identity.agentId,
         sessionKey: frame.session_key,
+        ...(frame.reply_ctx === undefined ? {} : { replyCtx: frame.reply_ctx }),
         attachmentKind: frame.type,
         data: frame.data,
         ...(frame.mime_type === undefined ? {} : { mimeType: frame.mime_type }),

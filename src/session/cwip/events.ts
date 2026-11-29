@@ -5,7 +5,7 @@
  * 网关只负责「协议帧 → 领域事件」这一步，保持传输与前端契约解耦。
  */
 import type { PermissionRequest } from "./codec.js";
-import type { CwipInboundFrame } from "./protocol.js";
+import type { CwipButton, CwipInboundFrame } from "./protocol.js";
 
 export type CwipAttachmentKind = "image" | "file" | "audio";
 
@@ -45,17 +45,22 @@ export type CwipEvent =
       raw: CwipInboundFrame;
     }
   | {
-      kind: "permission_requested";
+      kind: "buttons";
       agentId: string;
       sessionKey: string;
       replyCtx?: string;
-      request: PermissionRequest;
+      content: string;
+      /** 按钮行原样保留；`Data` 前缀 `perm:` 的行构成权限待批 */
+      rows: readonly (readonly CwipButton[])[];
+      /** 解析出的权限待批项；非权限按钮（提问 / 通用按钮）为 undefined */
+      request?: PermissionRequest;
       raw: CwipInboundFrame;
     }
   | {
       kind: "typing";
       agentId: string;
       sessionKey: string;
+      replyCtx?: string;
       active: boolean;
       raw: CwipInboundFrame;
     }
@@ -70,6 +75,7 @@ export type CwipEvent =
       kind: "attachment";
       agentId: string;
       sessionKey: string;
+      replyCtx?: string;
       attachmentKind: CwipAttachmentKind;
       data: string;
       mimeType?: string;

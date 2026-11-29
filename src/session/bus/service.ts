@@ -1,0 +1,323 @@
+/**
+ * 会话事件总线：CWIP 入站事件 → AG-UI 事件 → 事件库 + 订阅通知。
+ *
+ * 轮次（run）的归属规则（arch/08 §4.4）：
+ * - 控制台是 run 的所有者：注入即开轮，回注答复也开新轮（resume）。
+ * - 轮次与上游的关联键是 `reply_ctx`（注入时生成并带上）。
+ * - 收尾信号有两个：**权限待批**（buttons 带 `perm:` 前缀 → interrupt 结局）
+ *   与 **typing_stop**（上游在一轮结束时停输入态）。
+ * - 上游连接断开且该轮没有终态 → 判定为 **truncated**，**不补 RUN_FINISHED**。
+ */
+import { createHash, randomUUID } from "node:crypto";
+import {
+  EventType,
+  type Event as AgUiEvent,
+  type ResumeEntry,
+  type RunAgentInput,
+} from "@ag-ui/core";
+import type { Db } from "../../store/database.js";
+import {
+  appendSessionEvents,
+  listSessionEvents,
+  type SessionEventRow,
+} from "../../store/repositories/session-event.js";
+import type { CwipEvent } from "../cwip/events.js";
+import {
+  checkResumeCoverage,
+  derivePendingInterrupts,
+  type PendingInterrupt,
+} from "./interrupts.js";
+import { appendUserMessage, mapCwipEvent } from "./map.js";
+import {
+  createStreamState,
+  replyCtxOf,
+  resolveRun,
+  runFinishedEvent,
+  runStartedEvent,
+  type BusRun,
+  type StreamState,
+} from "./run.js";
+
+export interface BusLogger {
+  info(payload: unknown, message?: string): void;
+  warn(payload: unknown, message?: string): void;
+}
+
+export interface SessionBusOptions {
+  db: Db;
+  now?: () => number;
+  log?: BusLogger;
+}
+
+export interface StartRunInput {
+  /** 会话流键 = AG-UI 的 threadId */
+  streamKey: string;
+  /** 发起面 */
+  origin: "web" | "feishu";
+  /** 托管该会话的 Agent；用于上游断开时判定该轮的截断 */
+  agentId?: string;
+  /** 人的输入（注入给 Agent 的正文） */
+  message?: string;
+  /** 答复（resume）：必须覆盖全部未决 interrupt */
+  resume?: ResumeEntry[];
+  /** 与上游的关联键；省略则由总线生成 */
+  replyCtx?: string;
+}
+
+export type StartRunResult =
+  | { ok: true; runId: string; replyCtx: string }
+  | { ok: false; error: string; missing: string[] };
+
+export class SessionBus {
+  private readonly db: Db;
+  private readonly now: () => number;
+  private readonly log: BusLogger;
+  private readonly streams = new Map<string, StreamState>();
+  private readonly subscribers = new Map<string, Set<(row: SessionEventRow) => void>>();
+  /** 串行队列：落库顺序必须与上游帧顺序一致，否则流里的事件次序就乱了 */
+  private tail: Promise<unknown> = Promise.resolve();
+
+  constructor(options: SessionBusOptions) {
+    this.db = options.db;
+    this.now = options.now ?? Date.now;
+    this.log = options.log ?? { info: () => undefined, warn: () => undefined };
+  }
+
+  /** 排队执行：保证同一批事件的落库顺序与调用顺序一致 */
+  private enqueue<T>(task: () => Promise<T>): Promise<T> {
+    const result = this.tail.then(task);
+    this.tail = result.catch(() => undefined);
+    return result;
+  }
+
+  /**
+   * 开一轮。注入前调用，拿到 replyCtx 交给网关注入——轮次与上游帧靠它对齐。
+   *
+   * 线程上有未决 interrupt 时，resume 必须全部覆盖，否则拒绝开轮
+   * （AG-UI：consumer 必须覆盖全部未决 interrupt）。
+   */
+  async startRun(input: StartRunInput): Promise<StartRunResult> {
+    return this.enqueue(() => this.startRunNow(input));
+  }
+
+  private async startRunNow(input: StartRunInput): Promise<StartRunResult> {
+    const pending = await this.pendingInterrupts(input.streamKey);
+    if (pending.length > 0) {
+      const coverage = checkResumeCoverage(pending, input.resume ?? []);
+      if (!coverage.ok) {
+        return {
+          ok: false,
+          error: "resume 未覆盖全部未决 interrupt",
+          missing: coverage.missing,
+        };
+      }
+    }
+
+    const state = this.streamState(input.streamKey);
+    const replyCtx = input.replyCtx ?? `rc_${randomUUID()}`;
+    const runId = `run_${randomUUID()}`;
+    const run: BusRun = {
+      runId,
+      streamKey: input.streamKey,
+      replyCtx,
+      status: "open",
+      ...(input.agentId === undefined ? {} : { agentId: input.agentId }),
+    };
+    state.runs.set(runId, run);
+    state.latest.set(replyCtx, runId);
+
+    let messages: RunAgentInput["messages"] = [];
+    if (input.message !== undefined) {
+      const appended = appendUserMessage(state.map, input.message);
+      state.map = appended.state;
+      messages = [{ id: appended.messageId, role: "user", content: input.message }];
+    }
+
+    const runInput: RunAgentInput = {
+      threadId: input.streamKey,
+      runId,
+      messages,
+      tools: [],
+      context: [],
+      ...(input.resume === undefined ? {} : { resume: input.resume }),
+    };
+    await this.append(state, `run:${runId}:started`, [
+      {
+        type: EventType.RUN_STARTED,
+        threadId: input.streamKey,
+        runId,
+        input: runInput,
+        metadata: { aw: { replyCtx } },
+      },
+    ]);
+    return { ok: true, runId, replyCtx };
+  }
+
+  /** 收一条 CWIP 入站事件 */
+  async ingest(event: CwipEvent): Promise<void> {
+    return this.enqueue(() => this.ingestNow(event));
+  }
+
+  private async ingestNow(event: CwipEvent): Promise<void> {
+    if (event.kind === "disconnected") {
+      this.truncateRunsOfAgent(event.agentId);
+      return;
+    }
+    if (event.kind === "registered" || event.kind === "capabilities_changed") {
+      return;
+    }
+    if (!("sessionKey" in event)) {
+      return;
+    }
+    const state = this.streamState(event.sessionKey);
+    const replyCtx = replyCtxOf(state, event);
+    const resolved = resolveRun(state, event, replyCtx);
+    if (resolved === undefined) {
+      return;
+    }
+    const { run, justOpened } = resolved;
+
+    const mapped = mapCwipEvent(state.map, event, {
+      streamKey: state.streamKey,
+      runId: run.runId,
+    });
+    state.map = mapped.state;
+
+    const batch: AgUiEvent[] = [];
+    if (justOpened) {
+      batch.push(runStartedEvent(run));
+    }
+    batch.push(...mapped.events);
+    if (mapped.terminal !== undefined && run.status === "open") {
+      run.status = "finished";
+      batch.push(runFinishedEvent(run, mapped.terminal));
+    }
+    await this.append(state, frameKey(event), batch);
+  }
+
+  /** 订阅一条流的落库事件（传输层据此推帧） */
+  subscribe(streamKey: string, listener: (row: SessionEventRow) => void): () => void {
+    const set = this.subscribers.get(streamKey) ?? new Set();
+    set.add(listener);
+    this.subscribers.set(streamKey, set);
+    return () => {
+      set.delete(listener);
+    };
+  }
+
+  /** 续传：取流内 seq 大于 afterSeq 的事件 */
+  async replay(streamKey: string, afterSeq?: number): Promise<SessionEventRow[]> {
+    return listSessionEvents(
+      this.db,
+      afterSeq === undefined ? { streamKey } : { streamKey, afterSeq },
+    );
+  }
+
+  /** 线程上未决的待批项 */
+  async pendingInterrupts(streamKey: string): Promise<PendingInterrupt[]> {
+    const rows = await listSessionEvents(this.db, { streamKey });
+    return derivePendingInterrupts(
+      rows.map((row) => ({ type: row.type, payload: row.payload })),
+    );
+  }
+
+  /** 轮次状态；truncated 表示上游断开且没有终态 */
+  runStatus(streamKey: string, runId: string): BusRun["status"] | undefined {
+    return this.streams.get(streamKey)?.runs.get(runId)?.status;
+  }
+
+  private streamState(streamKey: string): StreamState {
+    const existing = this.streams.get(streamKey);
+    if (existing !== undefined) {
+      return existing;
+    }
+    const state = createStreamState(streamKey);
+    this.streams.set(streamKey, state);
+    return state;
+  }
+
+  private async append(
+    state: StreamState,
+    dedupeKey: string,
+    events: AgUiEvent[],
+  ): Promise<void> {
+    if (events.length === 0) {
+      return;
+    }
+    const createdAt = this.now();
+    const result = await appendSessionEvents(this.db, {
+      streamKey: state.streamKey,
+      dedupeKey,
+      events: events.map((event) => ({
+        type: event.type,
+        payload: event as unknown as Record<string, unknown>,
+      })),
+      createdAt,
+    });
+    if ("duplicate" in result) {
+      return;
+    }
+    const rows: SessionEventRow[] = [];
+    for (const [index, event] of events.entries()) {
+      const seq = result.seqs[index];
+      if (seq === undefined) {
+        continue;
+      }
+      rows.push({
+        streamKey: state.streamKey,
+        seq,
+        type: event.type,
+        payload: event as unknown as Record<string, unknown>,
+        createdAt,
+      });
+    }
+    this.notify(state.streamKey, rows);
+  }
+
+  private notify(streamKey: string, rows: SessionEventRow[]): void {
+    const set = this.subscribers.get(streamKey);
+    if (set === undefined) {
+      return;
+    }
+    for (const row of rows) {
+      for (const listener of set) {
+        try {
+          listener(row);
+        } catch (error) {
+          this.log.warn({ error, streamKey, seq: row.seq }, "事件订阅回调异常");
+        }
+      }
+    }
+  }
+
+  /** 上游断开：该 Agent 名下没有终态的轮次判定为截断，不补终态事件 */
+  private truncateRunsOfAgent(agentId: string): void {
+    for (const state of this.streams.values()) {
+      for (const run of state.runs.values()) {
+        if (run.agentId === agentId && run.status === "open") {
+          run.status = "truncated";
+        }
+      }
+    }
+  }
+}
+
+/** 上游帧的自然标识：原帧的规范化 JSON 摘要（同一帧重复投递得到同一键） */
+export function frameKey(event: { raw: unknown }): string {
+  return createHash("sha256").update(canonicalJson(event.raw)).digest("hex");
+}
+
+function canonicalJson(value: unknown): string {
+  if (value === null || typeof value !== "object") {
+    return JSON.stringify(value) ?? "null";
+  }
+  if (Array.isArray(value)) {
+    return `[${value.map((item) => canonicalJson(item)).join(",")}]`;
+  }
+  const entries = Object.entries(value as Record<string, unknown>).sort(([left], [right]) =>
+    left < right ? -1 : left > right ? 1 : 0,
+  );
+  return `{${entries
+    .map(([key, item]) => `${JSON.stringify(key)}:${canonicalJson(item)}`)
+    .join(",")}}`;
+}
