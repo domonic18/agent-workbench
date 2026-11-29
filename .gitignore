@@ -38,6 +38,9 @@ docker/spike/out/
 # archify 图示工具的工作目录(候选、渲染产物、校验回执,不入库)
 .archify/
 
+# archify 交付回执(校验用,不入库;交付物是同名 .html)
+docs/arch/diagrams/*.delivery.json
+
 # cc-connect 桥的运行时附件目录(会话过程产物,不入库)
 .cc-connect/
 
@@ -49,11 +52,9 @@ docker/spike/out/
 # 本机 Claude Code 配置:skills 是绝对路径软链,只对当前机器有效
 .claude/
 
-# 真实基础设施信息只在本机(公开仓库内一律用占位符)
-docs/plan/*.local.md
-
-# 里程碑任务清单必须可入库(覆盖本机全局 *.md 忽略)
-!docs/plan/tasks/*.md
+# 计划区是过渡性文档(开发计划/任务清单/验收记录/资源清单),只留本机不入库(2026-11-29 裁决)
+# 终态结论仍在 arch/ 与 requirement/ 入库;真实基础设施值随之只留本机
+docs/plan/
 
 # compose 插值密钥(2026-11-03 重基线)
 docker/.env
