@@ -9,28 +9,40 @@
 
 | 文件 | 职责 |
 |------|------|
-| `protocol.ts` | **显示事实源**：AG-UI 帧 → 会话视图模型的纯归约（正文 / 过程行 / 用户消息 / 快照撤除 / 乐观消息） |
+| `protocol.ts` | **帧契约**：一帧一个 AG-UI 事件对象（arch/08 §4.5），只放帧的形状与读法 |
+| `history.ts` | **历史归约**：AG-UI 帧 → assistant-ui 的线程消息（导入用），并圈出该回放的最后一轮 |
 | `transport.ts` | 自写 **AG-UI over WebSocket**：连 `GET /api/sessions/:key/stream?after=<seq>`，按 `seq` 去重，断线退避重连 |
 | `agent.ts` | 自写 `AbstractAgent` 子类：把事件流接进 assistant-ui 运行时（一轮 = 一条通道） |
 | `runtime.tsx` | 运行时接线：拉历史 → 起 runtime → 接传输 → 暴露 `useSession()` 上下文 |
-| `SessionThread.tsx` | 对话面：状态行 + 消息流 + 待批卡片 + 输入框 |
+| `SessionThread.tsx` | 对话面：状态行 + 消息流 + 待批卡片 + 输入框（assistant-ui 无样式原语 + 本项目皮肤） |
 
 ## 硬约束（实测，不是建议）
 
-- **assistant-ui 的 runtime 只吃轮次级事件**（`RUN_STARTED` / `RUN_FINISHED`）。
-  `@ag-ui/client` 的 `verifyEvents` 会在 `RUN_FINISHED` 时检查「还有没有未收尾的
-  文本消息 / 工具调用」，有就整轮判错。上游的预览消息天然「开了不关」，
-  直接喂给 runtime 会炸。**正文与过程行由 `protocol.ts` 自己归约**——
-  assistant-ui 的消息层不认 user 角色、快照不删消息、拿不到原帧类型，
-  本来就当不了显示事实源。
+- **运行时吃全量帧**：过程行走 `REASONING_*`、正文走 `TEXT_MESSAGE_*`，
+  两者一起交给运行时归约——**过程行落成助手消息里的推理段，正文落成正文，
+  同属一条消息**，过程行因此可折叠。这条的前提是**服务端守 AG-UI 契约**：
+  推理段的外层跨度与内层消息都要收尾（`REASONING_END` +
+  `REASONING_MESSAGE_END`），收轮前把还开着的段逐个收掉。少收一个，
+  客户端校验整轮判错（`Cannot send 'RUN_FINISHED' while reasoning spans
+  are still active`），表现是助手消息只剩一个空壳。
+- **运行时不认 user 角色的历史**：它的事件解析丢掉 `RUN_STARTED` 的 `input`。
+  所以历史里的用户消息由 `history.ts` 转成线程消息导入，本轮发送的消息在
+  `runtime.tsx` 里本地追加（`thread.append`）。
+- **历史自己归约，规则与运行时一致**：正文消息 id 变了就另起一条消息，
+  紧跟其前的推理段跟过去（AG-UI 的 run-aggregator 语义）。否则刷新前后的
+  消息形状会不一致。
 - **一轮 = 一条通道**：runtime 同一时刻只认一条通道；`RUN_FINISHED` 之后
   runtime **等这条通道结束**（drain）才允许下一轮。通道不收 → 待批应答与
   resume 全部阻塞。
+- **重开通道要等宏任务**：运行时的事件是**异步落账**的（一条事件一个微任务）。
+  通道以 `RUN_FINISHED` 收尾后若在微任务里立刻重开，运行时会认为上一轮还在跑
+  （`supersedeActiveRun`）并中止它——**后续事件全丢，助手消息只剩空壳**
+  （状态 `incomplete/cancelled`）。故重开推到 `setTimeout(0)`。
 - **通道的第一帧必须是 `RUN_STARTED`**：客户端校验「首个事件必须是
   RUN_STARTED」，因此通道先攒着、等 `RUN_STARTED` 到了再投。
-- **残缺的一轮不能回放**：客户端校验「轮次未结束时不得再来 RUN_STARTED」，
+- **残缺的一轮不参与回放**：客户端校验「轮次未结束时不得再来 RUN_STARTED」，
   回放只有 `RUN_STARTED` 的残缺轮会把线上的下一轮真帧挡掉。回放只取**完整**的
-  最后一轮（`RUN_STARTED` + `RUN_FINISHED`）。
+  最后一轮（`RUN_STARTED` + `RUN_FINISHED`）；残缺的一轮整段导入成消息。
 - **历史回放只做一次**：回放会让通道以 `RUN_FINISHED` 收尾，runtime 随即
   重开通道；再回放又收尾——自转不止（React 会报「Maximum update depth
   exceeded」）。首条通道回放，后续只开空通道等线上的下一轮。
@@ -39,8 +51,9 @@
   被动通道**——处置才不会被 drain 挡住。
 - **待批对象不自造**：用 `useAgUiInterrupts` / `useAgUiSubmitInterruptResponses`；
   处置决定装在 `input.resume[].payload`，由 `agent.run()` 回注上游。
-- **正文与过程行靠原帧类型分**：`rawEvent.type === "reply"` 才是正文，
-  其余（`preview_start` / `update_message`）是过程行。
+- **输入框自绘**：assistant-ui 的 composer 会经 `agent.run()` 起轮，绕过控制台的
+  判定链（arch/08 §6.1「Web 不是后门」）。所以发送走控制台自己的接口，
+  本地追加用户消息后再请求上游。
 - **runtime / 事件解码 / WS 连接不出本目录**（arch/03 §6 纪律 7）：
   `pages/` 不出现 assistant-ui 类型。
 - **样式只走项目 Tailwind v3 令牌**：不引 assistant-ui 自带主题，

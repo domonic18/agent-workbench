@@ -7,16 +7,21 @@
  *
  * 纪律「只认实际信号源」：映射表里有的行，wire 上真有那个信号；
  * 没有信号源的（如区分工具行 / 思考行）不写进映射。
+ *
+ * 两类内容分两条 AG-UI 通道（前端据此区分「过程行」与「正文」）：
+ * - 上游预览（`preview_start` / `update_message`）→ **推理（reasoning）**：
+ *   过程行，可折叠可展开，不与正文混作一条自然语言回复。
+ * - 上游答复（`reply`）→ **文本（text）**：正文。
  */
 import { EventType, type Event as AgUiEvent, type Interrupt } from "@ag-ui/core";
 import type { CwipEvent } from "../cwip/events.js";
+import type { CwipInboundFrame } from "../cwip/protocol.js";
 import {
   activityMessageId,
-  closeMessage,
-  closeOpenMessages,
-  openMessage,
-  replaceMessageContent,
-  toAguiMessages,
+  allocateMessageId,
+  closeOpenReasoningMessages,
+  closeReasoningMessage,
+  openReasoningMessage,
   type MapContext,
   type MapResult,
   type MapState,
@@ -37,8 +42,8 @@ export function mapCwipEvent(
   if (result.terminal === undefined) {
     return result;
   }
-  // 收尾前把还开着的文本消息收掉：AG-UI 不允许消息开着就 RUN_FINISHED
-  const closed = closeOpenMessages(result.state);
+  // 收尾前把还开着的推理段收掉：AG-UI 不允许推理段开着就 RUN_FINISHED
+  const closed = closeOpenReasoningMessages(result.state);
   return {
     state: closed.state,
     events: [...closed.events, ...result.events],
@@ -72,52 +77,56 @@ function mapCwipEventInner(
   }
 }
 
+/** 把原帧挂到该帧的第一个事件上 */
+function withRawEvent(events: AgUiEvent[], raw: CwipInboundFrame): AgUiEvent[] {
+  const [first, ...rest] = events;
+  return first === undefined ? events : [{ ...first, rawEvent: raw }, ...rest];
+}
+
 function mapReply(state: MapState, event: Extract<CwipEvent, { kind: "reply" }>): MapResult {
-  const messageId = `msg_${state.nextMessageId}`;
+  const { state: next, messageId } = allocateMessageId(state);
   const events: AgUiEvent[] = [
     { type: EventType.TEXT_MESSAGE_START, messageId, role: "assistant", rawEvent: event.raw },
     { type: EventType.TEXT_MESSAGE_CONTENT, messageId, delta: event.content },
     { type: EventType.TEXT_MESSAGE_END, messageId },
   ];
-  return {
-    state: {
-      ...state,
-      nextMessageId: state.nextMessageId + 1,
-      contents: { ...state.contents, [messageId]: event.content },
-      messages: [...state.messages, { id: messageId, role: "assistant", content: event.content }],
-    },
-    events,
-  };
+  return { state: next, events };
 }
 
+/**
+ * 预览起始：开一段推理（过程行）。
+ *
+ * 上游的预览有两条来路——命令进度（`⏰ ⏳` 那一类）与答复的流式草稿。
+ * wire 上没有区分标记，一律按过程行落；草稿被上游撤回时（`delete_message`）
+ * 再把这段推理收掉。
+ */
 function mapPreviewStarted(
   state: MapState,
   event: Extract<CwipEvent, { kind: "preview_started" }>,
 ): MapResult {
-  const messageId = `msg_${state.nextMessageId}`;
+  const { state: allocated, messageId } = allocateMessageId(state, "rsn");
   const events: AgUiEvent[] = [
-    { type: EventType.TEXT_MESSAGE_START, messageId, role: "assistant", rawEvent: event.raw },
-    { type: EventType.TEXT_MESSAGE_CONTENT, messageId, delta: event.content },
+    { type: EventType.REASONING_START, messageId },
+    { type: EventType.REASONING_MESSAGE_START, messageId, role: "reasoning" },
+    { type: EventType.REASONING_MESSAGE_CONTENT, messageId, delta: event.content },
   ];
   const nextState: MapState = {
-    ...state,
-    nextMessageId: state.nextMessageId + 1,
-    contents: { ...state.contents, [messageId]: event.content },
-    messages: [...state.messages, { id: messageId, role: "assistant", content: event.content }],
+    ...allocated,
+    contents: { ...allocated.contents, [messageId]: event.content },
     previews: {
-      ...state.previews,
+      ...allocated.previews,
       [event.previewHandle]: {
         messageId,
         ...(event.replyCtx === undefined ? {} : { replyCtx: event.replyCtx }),
       },
     },
   };
-  return { state: openMessage(nextState, messageId), events };
+  return { state: openReasoningMessage(nextState, messageId), events: withRawEvent(events, event.raw) };
 }
 
 /**
  * 预览原地刷新：上游每次给全量正文。
- * 是前缀延伸就只发增量；不是（上游重写或截断）就收尾旧消息另起一条。
+ * 是前缀延伸就只发增量；不是（上游重写或截断）就收掉旧段另起一段。
  */
 function mapPreviewUpdated(
   state: MapState,
@@ -125,7 +134,7 @@ function mapPreviewUpdated(
 ): MapResult {
   const preview = state.previews[event.previewHandle];
   if (preview === undefined) {
-    // 没有对应的 preview_start（未声明 preview 能力或上游跳过起始帧）：按新消息处理
+    // 没有对应的 preview_start（未声明 preview 能力或上游跳过起始帧）：按新预览处理
     return mapPreviewStarted(state, {
       kind: "preview_started",
       agentId: event.agentId,
@@ -147,73 +156,46 @@ function mapPreviewUpdated(
       state: {
         ...state,
         contents: { ...state.contents, [messageId]: event.content },
-        messages: replaceMessageContent(state.messages, messageId, event.content),
       },
-      events: [{ type: EventType.TEXT_MESSAGE_CONTENT, messageId, delta }],
+      events: [{ type: EventType.REASONING_MESSAGE_CONTENT, messageId, delta }],
     };
   }
-  const nextMessageId = `msg_${state.nextMessageId}`;
+  const closed = closeReasoningMessage(state, messageId);
+  const { state: allocated, messageId: nextMessageId } = allocateMessageId(closed.state, "rsn");
   const events: AgUiEvent[] = [
-    { type: EventType.TEXT_MESSAGE_END, messageId },
-    { type: EventType.TEXT_MESSAGE_START, messageId: nextMessageId, role: "assistant" },
-    { type: EventType.TEXT_MESSAGE_CONTENT, messageId: nextMessageId, delta: event.content },
+    ...closed.events,
+    { type: EventType.REASONING_START, messageId: nextMessageId },
+    { type: EventType.REASONING_MESSAGE_START, messageId: nextMessageId, role: "reasoning" },
+    { type: EventType.REASONING_MESSAGE_CONTENT, messageId: nextMessageId, delta: event.content },
   ];
   const rewritten: MapState = {
-    ...state,
-    nextMessageId: state.nextMessageId + 1,
-    contents: { ...state.contents, [messageId]: previous, [nextMessageId]: event.content },
-    messages: [
-      ...state.messages.filter((message) => message.id !== messageId),
-      { id: nextMessageId, role: "assistant", content: event.content },
-    ],
-    previews: { ...state.previews, [event.previewHandle]: { messageId: nextMessageId } },
+    ...allocated,
+    contents: { ...allocated.contents, [nextMessageId]: event.content },
+    previews: { ...allocated.previews, [event.previewHandle]: { messageId: nextMessageId } },
   };
   return {
-    state: openMessage(closeMessage(rewritten, messageId), nextMessageId),
+    state: openReasoningMessage(rewritten, nextMessageId),
     events,
   };
 }
 
-/** 撤消息：整表回写快照（上游撤预览后重发最终答复，撤掉预览才不重复） */
+/**
+ * 撤消息：上游收尾时撤掉答复的流式草稿。
+ *
+ * 撤的是「过程行」——AG-UI 的推理段不能单独撤回（推理段只能整段收尾），
+ * 所以这里收掉推理段而不是回写快照：草稿的内容与随后的正文重复，
+ * 过程行整体收起即可，正文不受影响。
+ */
 function mapMessageDeleted(
   state: MapState,
   event: Extract<CwipEvent, { kind: "message_deleted" }>,
 ): MapResult {
   const preview = state.previews[event.previewHandle];
-  const messageId = preview?.messageId;
-  const messages =
-    messageId === undefined
-      ? state.messages
-      : state.messages.filter((message) => message.id !== messageId);
-  const contents = { ...state.contents };
-  if (messageId !== undefined) {
-    delete contents[messageId];
+  if (preview === undefined) {
+    return { state, events: [] };
   }
-  const previews = { ...state.previews };
-  delete previews[event.previewHandle];
-  const snapshot: AgUiEvent = {
-    type: EventType.MESSAGES_SNAPSHOT,
-    messages: toAguiMessages(messages),
-    rawEvent: event.raw,
-  };
-  if (messageId === undefined) {
-    return { state: { ...state, messages, contents, previews }, events: [snapshot] };
-  }
-  // 撤掉的消息若还开着，先收尾再回写快照（消息开着时快照/收尾都会被 AG-UI 判非法）
-  const wasOpen = state.openMessages.includes(messageId);
-  const closing: AgUiEvent[] = wasOpen
-    ? [{ type: EventType.TEXT_MESSAGE_END, messageId }]
-    : [];
-  return {
-    state: {
-      ...state,
-      messages,
-      contents,
-      previews,
-      openMessages: closeMessage(state, messageId).openMessages,
-    },
-    events: [...closing, snapshot],
-  };
+  const closed = closeReasoningMessage(state, preview.messageId);
+  return { state: closed.state, events: withRawEvent(closed.events, event.raw) };
 }
 
 /**

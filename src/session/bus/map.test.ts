@@ -35,6 +35,14 @@ const previewUpdated = (content: string, handle = "ph-1"): CwipEvent => ({
   raw: { type: "update_message", session_key: "console:s:u1", preview_handle: handle, content },
 });
 
+const messageDeleted = (handle = "ph-1"): CwipEvent => ({
+  kind: "message_deleted",
+  agentId: "ag-1",
+  sessionKey: "console:s:u1",
+  previewHandle: handle,
+  raw: { type: "delete_message", session_key: "console:s:u1", preview_handle: handle },
+});
+
 describe("CWIP → AG-UI 映射", () => {
   it("reply 落一条完整文本消息", () => {
     const result = mapCwipEvent(createMapState(), reply("答复正文"), ctx);
@@ -46,9 +54,6 @@ describe("CWIP → AG-UI 映射", () => {
     ]);
     const content = result.events[1];
     expect(content).toMatchObject({ delta: "答复正文" });
-    expect(result.state.messages).toEqual([
-      { id: "msg_1", role: "assistant", content: "答复正文" },
-    ]);
   });
 
   it("原帧逐字留在该帧的第一个事件上,不逐事件复制", () => {
@@ -63,19 +68,21 @@ describe("CWIP → AG-UI 映射", () => {
     const state = createMapState();
     const result = mapCwipEvent(state, reply("答复正文"), ctx);
 
-    expect(state.messages).toHaveLength(0);
     expect(state.nextMessageId).toBe(1);
-    expect(result.state.messages).toHaveLength(1);
+    expect(state.openReasoning).toHaveLength(0);
+    expect(result.state.nextMessageId).toBe(2);
   });
 
-  it("预览起始开一条消息并登记句柄", () => {
+  it("预览起始开一段推理并登记句柄", () => {
     const result = mapCwipEvent(createMapState(), previewStarted("第一段"), ctx);
 
     expect(result.events.map((event) => event.type)).toEqual([
-      EventType.TEXT_MESSAGE_START,
-      EventType.TEXT_MESSAGE_CONTENT,
+      EventType.REASONING_START,
+      EventType.REASONING_MESSAGE_START,
+      EventType.REASONING_MESSAGE_CONTENT,
     ]);
-    expect(result.state.previews["ph-1"]).toMatchObject({ messageId: "msg_1" });
+    expect(result.state.previews["ph-1"]).toMatchObject({ messageId: "rsn_1" });
+    expect(result.state.openReasoning).toEqual(["rsn_1"]);
   });
 
   it("预览刷新是前缀延伸时只发增量", () => {
@@ -84,20 +91,22 @@ describe("CWIP → AG-UI 映射", () => {
 
     expect(updated.events).toHaveLength(1);
     expect(updated.events[0]).toMatchObject({ delta: "第二" });
-    expect(updated.events[0]?.type).toBe(EventType.TEXT_MESSAGE_CONTENT);
+    expect(updated.events[0]?.type).toBe(EventType.REASONING_MESSAGE_CONTENT);
   });
 
-  it("预览刷新不是前缀延伸时收尾旧消息另起一条", () => {
+  it("预览刷新不是前缀延伸时收掉旧段另起一段", () => {
     const started = mapCwipEvent(createMapState(), previewStarted("第一段"), ctx);
     const updated = mapCwipEvent(started.state, previewUpdated("换了个写法"), ctx);
 
     expect(updated.events.map((event) => event.type)).toEqual([
-      EventType.TEXT_MESSAGE_END,
-      EventType.TEXT_MESSAGE_START,
-      EventType.TEXT_MESSAGE_CONTENT,
+      EventType.REASONING_MESSAGE_END,
+      EventType.REASONING_END,
+      EventType.REASONING_START,
+      EventType.REASONING_MESSAGE_START,
+      EventType.REASONING_MESSAGE_CONTENT,
     ]);
-    expect(updated.state.messages).toHaveLength(1);
-    expect(updated.state.messages[0]?.content).toBe("换了个写法");
+    expect(updated.state.openReasoning).toEqual(["rsn_2"]);
+    expect(updated.state.previews["ph-1"]).toMatchObject({ messageId: "rsn_2" });
   });
 
   it("预览刷新内容没变时不产生事件", () => {
@@ -107,34 +116,23 @@ describe("CWIP → AG-UI 映射", () => {
     expect(updated.events).toEqual([]);
   });
 
-  it("撤消息整表回写快照", () => {
+  it("撤消息收掉那段推理,不回写快照", () => {
     const started = mapCwipEvent(createMapState(), previewStarted("预览正文"), ctx);
-    const deleted = mapCwipEvent(started.state, {
-      kind: "message_deleted",
-      agentId: "ag-1",
-      sessionKey: "console:s:u1",
-      previewHandle: "ph-1",
-      raw: { type: "delete_message", session_key: "console:s:u1", preview_handle: "ph-1" },
-    }, ctx);
-
-    expect(deleted.events[0]?.type).toBe(EventType.TEXT_MESSAGE_END);
-    expect(deleted.events[1]?.type).toBe(EventType.MESSAGES_SNAPSHOT);
-    const snapshot = deleted.events[1] as { messages: { id: string }[] };
-    expect(snapshot.messages).toEqual([]);
-  });
-
-  it("撤掉没开过的消息不补收尾事件", () => {
-    const deleted = mapCwipEvent(createMapState(), {
-      kind: "message_deleted",
-      agentId: "ag-1",
-      sessionKey: "console:s:u1",
-      previewHandle: "ph-1",
-      raw: { type: "delete_message", session_key: "console:s:u1", preview_handle: "ph-1" },
-    }, ctx);
+    const deleted = mapCwipEvent(started.state, messageDeleted(), ctx);
 
     expect(deleted.events.map((event) => event.type)).toEqual([
-      EventType.MESSAGES_SNAPSHOT,
+      EventType.REASONING_MESSAGE_END,
+      EventType.REASONING_END,
     ]);
+    expect(deleted.events[0]?.rawEvent).toMatchObject({ type: "delete_message" });
+    expect(deleted.state.openReasoning).toEqual([]);
+    expect(deleted.state.previews["ph-1"]).toBeUndefined();
+  });
+
+  it("撤掉没开过的预览不产生事件", () => {
+    const deleted = mapCwipEvent(createMapState(), messageDeleted(), ctx);
+
+    expect(deleted.events).toEqual([]);
   });
 
   it("权限待批映射为本轮 interrupt 结局", () => {
@@ -168,7 +166,7 @@ describe("CWIP → AG-UI 映射", () => {
     });
   });
 
-  it("收尾前把还开着的文本消息收掉(AG-UI 不允许消息开着就 RUN_FINISHED)", () => {
+  it("收尾前把还开着的推理段收掉(AG-UI 不允许推理段开着就 RUN_FINISHED)", () => {
     const started = mapCwipEvent(createMapState(), previewStarted("过程正文"), ctx);
     const stopped = mapCwipEvent(
       started.state,
@@ -184,13 +182,14 @@ describe("CWIP → AG-UI 映射", () => {
     );
 
     expect(stopped.events.map((event) => event.type)).toEqual([
-      EventType.TEXT_MESSAGE_END,
+      EventType.REASONING_MESSAGE_END,
+      EventType.REASONING_END,
       EventType.ACTIVITY_SNAPSHOT,
     ]);
     expect(stopped.terminal).toEqual({ outcome: "success" });
   });
 
-  it("待批收尾时也先收掉开着的文本消息", () => {
+  it("待批收尾时也先收掉开着的推理段", () => {
     const started = mapCwipEvent(createMapState(), previewStarted("过程正文"), ctx);
     const pending = mapCwipEvent(
       started.state,
@@ -213,7 +212,8 @@ describe("CWIP → AG-UI 映射", () => {
     );
 
     expect(pending.events.map((event) => event.type)).toEqual([
-      EventType.TEXT_MESSAGE_END,
+      EventType.REASONING_MESSAGE_END,
+      EventType.REASONING_END,
     ]);
     expect(pending.terminal?.outcome).toBe("interrupt");
   });

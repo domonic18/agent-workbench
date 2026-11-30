@@ -57,8 +57,10 @@
   （success 结局）。`reply` **不是**收尾信号——长答复会被上游切成多个分片。
 - **截断流不补终态**：上游断开且该轮没有终态时，不落 `RUN_FINISHED`。
 - **消息必须先收尾再收轮**：AG-UI 客户端校验 `RUN_FINISHED` 时不得有未收尾的
-  文本消息 / 工具调用。预览消息天然「开了不关」，映射层用 `MapState.openMessages`
-  记着还开着哪些，**撤消息时先补 `TEXT_MESSAGE_END`**、**收轮前把开着的逐个收掉**。
+  文本消息 / 工具调用 / **推理段**。预览（过程行）天然「开了不关」，映射层用
+  `MapState.openReasoning` 记着还开着哪些，**撤预览时收掉该段的推理消息与推理跨度**
+  （`REASONING_MESSAGE_END` + `REASONING_END`）、**收轮前把开着的逐个收掉**。
+  少收一个，客户端整轮判错——前端表现为助手消息只剩一个空壳。
 - **不落开了不收的工具调用**：上游给不出工具结果，`buttons` 的非权限分支只落
   `ACTIVITY_SNAPSHOT`。
 - `RUN_STARTED` / `RUN_FINISHED` **必带 `threadId`**（= 会话流键）与 `runId`。

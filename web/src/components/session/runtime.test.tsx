@@ -72,18 +72,25 @@ const runStarted = {
   },
 };
 
-const previewStart = {
-  type: "TEXT_MESSAGE_START",
-  messageId: "msg_2",
-  role: "assistant",
-  rawEvent: { type: "preview_start" },
+/** 过程行：上游预览落在 AG-UI 的推理段 */
+const reasoningStart = { type: "REASONING_START", messageId: "rsn_1" };
+const reasoningMessageStart = {
+  type: "REASONING_MESSAGE_START",
+  messageId: "rsn_1",
+  role: "reasoning",
 };
-
-const previewContent = {
-  type: "TEXT_MESSAGE_CONTENT",
-  messageId: "msg_2",
+const reasoningContent = {
+  type: "REASONING_MESSAGE_CONTENT",
+  messageId: "rsn_1",
   delta: "正在看…",
 };
+const reasoningEnd = { type: "REASONING_MESSAGE_END", messageId: "rsn_1" };
+/** 推理段的外层跨度：客户端校验 RUN_FINISHED 时不得有开着的推理段 */
+const reasoningSpanEnd = { type: "REASONING_END", messageId: "rsn_1" };
+
+const textStart = { type: "TEXT_MESSAGE_START", messageId: "msg_2", role: "assistant" };
+const textContent = { type: "TEXT_MESSAGE_CONTENT", messageId: "msg_2", delta: "答复" };
+const textEnd = { type: "TEXT_MESSAGE_END", messageId: "msg_2" };
 
 const interruptFinish = {
   type: "RUN_FINISHED",
@@ -136,7 +143,18 @@ describe("会话屏运行时", () => {
   it("历史里的待批在刷新后仍然可见，处置走 resume", async () => {
     vi.mocked(getSession).mockResolvedValue({
       session,
-      events: rows([runStarted, previewStart, previewContent, interruptFinish]),
+      events: rows([
+        runStarted,
+        reasoningStart,
+        reasoningMessageStart,
+        reasoningContent,
+        reasoningEnd,
+        reasoningSpanEnd,
+        textStart,
+        textContent,
+        textEnd,
+        interruptFinish,
+      ]),
     } as never);
 
     renderSession(<SessionThread />);
@@ -154,29 +172,57 @@ describe("会话屏运行时", () => {
     });
   });
 
-  it("过程行按上游原帧归类，与正文分开", async () => {
+  it("过程行落成推理段，与正文同属一条助手消息", async () => {
     vi.mocked(getSession).mockResolvedValue({
       session,
-      events: rows([runStarted, previewStart, previewContent]),
+      events: rows([
+        runStarted,
+        reasoningStart,
+        reasoningMessageStart,
+        reasoningContent,
+        reasoningEnd,
+        reasoningSpanEnd,
+        textStart,
+        textContent,
+        textEnd,
+      ]),
     } as never);
 
     renderSession(<SessionThread />);
 
     expect(await screen.findByText("在吗")).toBeDefined();
-    expect(await screen.findByText(/过程 1 行/)).toBeDefined();
-    expect(screen.getByText("正在看…")).toBeDefined();
+    expect(await screen.findByText("答复")).toBeDefined();
+    // 过程行收在折叠组里
+    expect(screen.getByText(/过程 1 行/)).toBeDefined();
+    expect(screen.queryByText("正在看…")).toBeNull();
   });
 
   it("断线后状态显示连接中断而不是就绪", async () => {
     vi.mocked(getSession).mockResolvedValue({
       session,
-      events: rows([runStarted, previewStart, previewContent]),
+      events: rows([
+        runStarted,
+        reasoningStart,
+        reasoningMessageStart,
+        reasoningContent,
+        reasoningEnd,
+        reasoningSpanEnd,
+        textStart,
+        textContent,
+        textEnd,
+        successFinish,
+      ]),
     } as never);
 
     renderSession(<SessionThread />);
-    expect(await screen.findByText("正在看…")).toBeDefined();
+    expect(await screen.findByText("答复")).toBeDefined();
 
     const socket = FakeSocket.instances[0];
+    await act(async () => {
+      socket?.open();
+    });
+    expect(await screen.findByText("就绪")).toBeDefined();
+
     act(() => {
       socket?.close();
     });
@@ -185,10 +231,21 @@ describe("会话屏运行时", () => {
     expect(screen.queryByText("就绪")).toBeNull();
   });
 
-  it("发消息走会话输入接口，乐观消息先上屏", async () => {
+  it("发消息走会话输入接口，用户消息先上屏", async () => {
     vi.mocked(getSession).mockResolvedValue({
       session,
-      events: rows([runStarted, previewStart, previewContent]),
+      events: rows([
+        runStarted,
+        reasoningStart,
+        reasoningMessageStart,
+        reasoningContent,
+        reasoningEnd,
+        reasoningSpanEnd,
+        textStart,
+        textContent,
+        textEnd,
+        successFinish,
+      ]),
     } as never);
     vi.mocked(sendSessionMessage).mockResolvedValue({ runId: "r2" });
 
@@ -217,7 +274,18 @@ describe("会话屏运行时", () => {
   it("历史里已结束的轮次不会让运行时反复重开通道", async () => {
     vi.mocked(getSession).mockResolvedValue({
       session,
-      events: rows([runStarted, previewStart, previewContent, successFinish]),
+      events: rows([
+        runStarted,
+        reasoningStart,
+        reasoningMessageStart,
+        reasoningContent,
+        reasoningEnd,
+        reasoningSpanEnd,
+        textStart,
+        textContent,
+        textEnd,
+        successFinish,
+      ]),
     } as never);
 
     // 回放会让通道以 RUN_FINISHED 收尾，运行时随即重开通道——再回放又收尾……
@@ -263,6 +331,26 @@ describe("会话屏运行时", () => {
         },
       });
       socket?.emit({
+        type: "TEXT_MESSAGE_START",
+        threadId: session.streamKey,
+        runId: "r2",
+        messageId: "msg_10",
+        role: "assistant",
+      });
+      socket?.emit({
+        type: "TEXT_MESSAGE_CONTENT",
+        threadId: session.streamKey,
+        runId: "r2",
+        messageId: "msg_10",
+        delta: "接着答",
+      });
+      socket?.emit({
+        type: "TEXT_MESSAGE_END",
+        threadId: session.streamKey,
+        runId: "r2",
+        messageId: "msg_10",
+      });
+      socket?.emit({
         type: "RUN_FINISHED",
         threadId: session.streamKey,
         runId: "r2",
@@ -270,7 +358,7 @@ describe("会话屏运行时", () => {
       });
     });
 
-    expect(await screen.findByText("接着说")).toBeDefined();
+    expect(await screen.findByText("接着答")).toBeDefined();
     // 截断的一轮若被回放，客户端会拒掉线上这一轮（轮次未结束不得再来 RUN_STARTED）
     expect(screen.queryByRole("alert")).toBeNull();
   });
