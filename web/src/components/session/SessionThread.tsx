@@ -1,50 +1,36 @@
 /**
  * 会话屏的对话面：消息流、过程行、状态行、待批卡片与输入框。
  *
- * 皮肤是本项目自己的 Tailwind 令牌，不引 assistant-ui 自带主题（arch/03 §10）。
+ * 消息流用 assistant-ui 的**无样式原语**（`ThreadPrimitive.Messages` +
+ * `MessagePrimitive.Parts`），皮肤是本项目自己的 Tailwind 令牌，不引 assistant-ui
+ * 自带主题（arch/03 §10）：
+ * - 用户消息与助手消息各走一个组件槽，过程行是助手消息里的推理段（可折叠）。
+ * - 过程行由 `ReasoningGroup` 折叠：渲染器只给起止下标，行数由此得出。
  */
-import { useMemo, useState, type FormEvent, type KeyboardEvent } from "react";
+import { useState, type FormEvent, type KeyboardEvent } from "react";
 import { ChevronDown, ChevronRight } from "lucide-react";
+import {
+  MessagePrimitive,
+  ThreadPrimitive,
+  type DataMessagePartComponent,
+  type ReasoningGroupProps,
+} from "@assistant-ui/react";
 import type { SessionDecision } from "../../api/sessions.js";
-import { cn } from "../../lib/utils.js";
 import { Badge } from "../ui/Badge.js";
 import { Button } from "../ui/Button.js";
 import { EmptyState } from "../ui/EmptyState.js";
 import { Textarea } from "../ui/Field.js";
-import type { SessionItem } from "./protocol.js";
 import { useSession } from "./runtime.js";
 import type { ConnectionState } from "./transport.js";
 
-type Segment =
-  | { kind: "item"; item: SessionItem }
-  | { kind: "process"; items: SessionItem[] };
-
-/** 连续的过程行并成一段，可展开 */
-function segmentItems(items: readonly SessionItem[]): Segment[] {
-  const segments: Segment[] = [];
-  for (const item of items) {
-    const last = segments.at(-1);
-    if (item.kind === "process" && last?.kind === "process") {
-      last.items.push(item);
-      continue;
-    }
-    if (item.kind === "process") {
-      segments.push({ kind: "process", items: [item] });
-      continue;
-    }
-    segments.push({ kind: "item", item });
-  }
-  return segments;
-}
-
 export function SessionThread() {
-  const { view, connection, interrupts, send, decide, error, clearError } = useSession();
+  const { running, connection, interrupts, send, decide, error, clearError } = useSession();
   const awaiting = interrupts.length > 0;
 
   return (
     <div className="flex min-h-0 flex-1 flex-col gap-3">
-      <SessionStatusBar connection={connection} running={view.running} awaiting={awaiting} />
-      <SessionMessages items={view.items} />
+      <SessionStatusBar connection={connection} running={running} awaiting={awaiting} />
+      <SessionMessages />
       {awaiting ? (
         <SessionInterruptCard interrupts={interrupts} onDecide={decide} />
       ) : null}
@@ -91,53 +77,46 @@ function SessionStatusBar({
   );
 }
 
-function SessionMessages({ items }: { items: readonly SessionItem[] }) {
-  const segments = useMemo(() => segmentItems(items), [items]);
-  if (items.length === 0) {
-    return (
-      <EmptyState
-        title="还没有消息"
-        description="在下面发一条，Agent 的回应会出现在这里"
-      />
-    );
-  }
+function SessionMessages() {
   return (
     <div className="flex min-h-0 flex-1 flex-col gap-2 overflow-y-auto rounded-lg border border-border bg-surface p-4">
-      {segments.map((segment, index) =>
-        segment.kind === "process" ? (
-          <ProcessGroup key={`process-${index}`} items={segment.items} />
-        ) : (
-          <MessageBubble key={segment.item.id} item={segment.item} />
-        ),
-      )}
+      <ThreadPrimitive.Empty>
+        <EmptyState
+          title="还没有消息"
+          description="在下面发一条，Agent 的回应会出现在这里"
+        />
+      </ThreadPrimitive.Empty>
+      <ThreadPrimitive.Messages
+        components={{
+          UserMessage: () => (
+            <div className="flex justify-end">
+              <div className="max-w-[85%] whitespace-pre-wrap rounded-lg bg-accent px-3 py-2 text-sm text-on-accent">
+                <MessagePrimitive.Parts
+                  components={{ Text: ({ text }) => <span>{text}</span> }}
+                />
+              </div>
+            </div>
+          ),
+          AssistantMessage: () => (
+            <div className="flex justify-start">
+              <div className="max-w-[85%] whitespace-pre-wrap rounded-lg border border-border bg-surface-2 px-3 py-2 text-sm text-foreground">
+                <MessagePrimitive.If hasContent>
+                  <MessagePrimitive.Parts components={partComponents} />
+                </MessagePrimitive.If>
+              </div>
+            </div>
+          ),
+        }}
+      />
     </div>
   );
 }
 
-function MessageBubble({ item }: { item: SessionItem }) {
-  const isUser = item.kind === "user";
-  return (
-    <div className={cn("flex", isUser ? "justify-end" : "justify-start")}>
-      <div
-        className={cn(
-          "max-w-[85%] whitespace-pre-wrap rounded-lg px-3 py-2 text-sm",
-          isUser
-            ? "bg-accent text-on-accent"
-            : "border border-border bg-surface-2 text-foreground",
-          item.pending === true && "opacity-70",
-        )}
-      >
-        {item.text}
-      </div>
-    </div>
-  );
-}
-
-function ProcessGroup({ items }: { items: readonly SessionItem[] }) {
+/** 过程行：助手消息里的推理段，收起时只留一行标题 */
+function ProcessGroup({ children, startIndex, endIndex }: ReasoningGroupProps) {
   const [open, setOpen] = useState(false);
-  const latest = items.at(-1)?.text ?? "";
   return (
-    <div className="rounded-md border border-dashed border-border bg-surface-2 px-3 py-2">
+    <div className="my-1 rounded-md border border-dashed border-border px-3 py-2">
       <button
         type="button"
         className="flex w-full items-center gap-1 border-none bg-transparent p-0 text-xs font-semibold text-muted"
@@ -151,22 +130,42 @@ function ProcessGroup({ items }: { items: readonly SessionItem[] }) {
         ) : (
           <ChevronRight size={14} aria-hidden="true" />
         )}
-        过程 {items.length} 行
+        过程 {endIndex - startIndex + 1} 行
       </button>
-      {open ? (
-        <ul className="mt-2 flex flex-col gap-1">
-          {items.map((item) => (
-            <li key={item.id} className="whitespace-pre-wrap text-xs text-muted">
-              {item.text}
-            </li>
-          ))}
-        </ul>
-      ) : (
-        <p className="mt-1 truncate text-xs text-muted">{latest}</p>
-      )}
+      {open ? <div className="mt-2 flex flex-col gap-1">{children}</div> : null}
     </div>
   );
 }
+
+/** 上游的提问落成活动数据段 */
+const ActivityButtons: DataMessagePartComponent = ({ data }) => {
+  const content =
+    typeof data === "object" && data !== null && "content" in data
+      ? (data as { content?: unknown }).content
+      : undefined;
+  if (typeof content !== "string" || content.trim() === "") {
+    return null;
+  }
+  return (
+    <div className="my-1 whitespace-pre-wrap rounded-md border border-border px-3 py-2 text-xs text-foreground">
+      {content}
+    </div>
+  );
+};
+
+const partComponents = {
+  Text: ({ text }: { text: string }) => <span>{text}</span>,
+  Reasoning: ({ text }: { text: string }) => (
+    <p className="whitespace-pre-wrap text-xs text-muted">{text}</p>
+  ),
+  ReasoningGroup: ProcessGroup,
+  data: {
+    by_name: {
+      "agui-activity/buttons": ActivityButtons,
+    },
+    Fallback: () => null,
+  },
+};
 
 function SessionInterruptCard({
   interrupts,

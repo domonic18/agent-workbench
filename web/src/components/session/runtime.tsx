@@ -2,9 +2,10 @@
  * 会话屏的运行时接线。
  *
  * 分工（arch/03 §4.11）：
- * - assistant-ui 运行时只管**待批协议**：待批对象来自 useAgUiInterrupts，
- *   处置走 useAgUiSubmitInterruptResponses（resume），不自造待批对象；
- * - 显示由本模块的视图模型负责（protocol.ts）；
+ * - assistant-ui 运行时负责**消息的归约与显示**：线上的帧与历史都经它，
+ *   推理段（过程行）与正文归成一条消息。
+ * - 运行时**不认 user 角色的历史**：它的事件解析丢掉 `RUN_STARTED` 的 `input`，
+ *   所以历史里的用户消息由 history.ts 转成线程消息导入，本轮发送的消息本地追加。
  * - 传输是自写的 AG-UI over WebSocket（transport.ts）。
  *
  * 运行时、事件解码、WS 连接都只出现在 components/session/ 里，页面不碰这些类型。
@@ -20,7 +21,11 @@ import {
   type ReactNode,
 } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { AssistantRuntimeProvider, type ThreadHistoryAdapter } from "@assistant-ui/react";
+import {
+  AssistantRuntimeProvider,
+  ExportedMessageRepository,
+  type ThreadHistoryAdapter,
+} from "@assistant-ui/react";
 import {
   useAgUiInterrupts,
   useAgUiRuntime,
@@ -41,19 +46,14 @@ import {
 import { ErrorState } from "../ui/ErrorState.js";
 import { LoadingState } from "../ui/LoadingState.js";
 import { SessionAgent } from "./agent.js";
-import {
-  emptySessionView,
-  optimisticUserItem,
-  reduceFrame,
-  reduceFrames,
-  type AgUiFrame,
-  type SessionView,
-} from "./protocol.js";
+import { toSessionHistory } from "./history.js";
+import type { AgUiFrame } from "./protocol.js";
 import { SessionTransport, type ConnectionState } from "./transport.js";
 
 export interface SessionContextValue {
   session: SessionBinding;
-  view: SessionView;
+  /** 有轮次在跑 */
+  running: boolean;
   connection: ConnectionState;
   interrupts: readonly AgUiInterrupt[];
   send: (content: string) => Promise<void>;
@@ -131,11 +131,10 @@ function SessionRuntimeInner({ detail, children }: SessionRuntimeInnerProps) {
     () => detail.events.reduce((max, row) => Math.max(max, row.seq), 0),
     [detail],
   );
+  const history = useMemo(() => toSessionHistory(historyFrames), [historyFrames]);
 
-  const [view, setView] = useState<SessionView>(() =>
-    reduceFrames(emptySessionView(), historyFrames),
-  );
   const [connection, setConnection] = useState<ConnectionState>("connecting");
+  const [running, setRunning] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const runtimeRef = useRef<AgUiAssistantRuntime | null>(null);
 
@@ -153,7 +152,7 @@ function SessionRuntimeInner({ detail, children }: SessionRuntimeInnerProps) {
     () =>
       new SessionAgent({
         streamKey,
-        history: historyFrames,
+        replay: history.tail,
         onDecision: async (interruptId, decision) => {
           const result = await sendSessionAction(streamKey, interruptId, decision);
           return result.alreadyHandled === true ? "already" : "accepted";
@@ -161,34 +160,34 @@ function SessionRuntimeInner({ detail, children }: SessionRuntimeInnerProps) {
         onIdle: () => {
           reopen();
         },
+        onRunState: setRunning,
         onError: (failure) => {
           setError(failure.message);
         },
       }),
-    [streamKey, historyFrames, reopen],
+    [streamKey, history, reopen],
   );
 
   const historyAdapter = useMemo<ThreadHistoryAdapter>(
     () => ({
       load: async () => ({
-        threadId: streamKey,
-        headId: null,
-        messages: [],
+        ...ExportedMessageRepository.fromArray(history.messages),
+        // 回放最后一轮：运行时靠它认得待批，也靠它接上跑了一半的那一轮
         unstable_resume: true,
       }),
       append: async () => undefined,
     }),
-    [streamKey],
+    [history],
   );
 
-  const runtime = useAgUiRuntime({ agent, adapters: { history: historyAdapter } });
+  const runtime = useAgUiRuntime({
+    agent,
+    adapters: { history: historyAdapter },
+    onError: (failure) => {
+      setError(failure.message);
+    },
+  });
   runtimeRef.current = runtime;
-
-  useEffect(() => {
-    return agent.onFrame((frame) => {
-      setView((previous) => reduceFrame(previous, frame));
-    });
-  }, [agent]);
 
   useEffect(() => {
     const transport = new SessionTransport({
@@ -210,20 +209,14 @@ function SessionRuntimeInner({ detail, children }: SessionRuntimeInnerProps) {
       if (trimmed === "") {
         return;
       }
+      // 先本地追加：这条用户消息必须排在服务端那条助手消息前面
+      runtimeRef.current?.thread.append({
+        role: "user",
+        content: [{ type: "text", text: trimmed }],
+        startRun: false,
+      });
       try {
-        const result = await sendSessionMessage(streamKey, trimmed);
-        setView((previous) => {
-          const arrived = previous.items.some(
-            (item) => item.kind === "user" && item.runId === result.runId,
-          );
-          if (arrived) {
-            return previous;
-          }
-          return {
-            ...previous,
-            items: [...previous.items, optimisticUserItem(result.runId, trimmed)],
-          };
-        });
+        await sendSessionMessage(streamKey, trimmed);
       } catch (failure) {
         setError(messageOf(failure));
       }
@@ -243,7 +236,7 @@ function SessionRuntimeInner({ detail, children }: SessionRuntimeInnerProps) {
     <AssistantRuntimeProvider runtime={runtime}>
       <SessionBridge
         session={detail.session}
-        view={view}
+        running={running}
         connection={connection}
         error={error}
         clearError={clearError}
@@ -258,7 +251,7 @@ function SessionRuntimeInner({ detail, children }: SessionRuntimeInnerProps) {
 
 interface SessionBridgeProps {
   session: SessionBinding;
-  view: SessionView;
+  running: boolean;
   connection: ConnectionState;
   error: string | null;
   clearError: () => void;
@@ -270,7 +263,7 @@ interface SessionBridgeProps {
 /** 运行时上下文之下的一层：待批对象与应答都在这里取（AG-UI 的中断协议） */
 function SessionBridge({
   session,
-  view,
+  running,
   connection,
   error,
   clearError,
@@ -298,8 +291,8 @@ function SessionBridge({
   );
 
   const value = useMemo<SessionContextValue>(
-    () => ({ session, view, connection, interrupts, send, decide, error, clearError }),
-    [session, view, connection, interrupts, send, decide, error, clearError],
+    () => ({ session, running, connection, interrupts, send, decide, error, clearError }),
+    [session, running, connection, interrupts, send, decide, error, clearError],
   );
 
   return <SessionContext.Provider value={value}>{children}</SessionContext.Provider>;

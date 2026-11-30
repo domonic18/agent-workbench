@@ -24,7 +24,7 @@ import {
   derivePendingInterrupts,
   type PendingInterrupt,
 } from "./interrupts.js";
-import { appendUserMessage } from "./map-state.js";
+import { allocateMessageId } from "./map-state.js";
 import { mapCwipEvent } from "./map.js";
 import {
   createStreamState,
@@ -125,9 +125,9 @@ export class SessionBus {
 
     let messages: RunAgentInput["messages"] = [];
     if (input.message !== undefined) {
-      const appended = appendUserMessage(state.map, input.message);
-      state.map = appended.state;
-      messages = [{ id: appended.messageId, role: "user", content: input.message }];
+      const allocated = allocateMessageId(state.map);
+      state.map = allocated.state;
+      messages = [{ id: allocated.messageId, role: "user", content: input.message }];
     }
 
     const runInput: RunAgentInput = {
