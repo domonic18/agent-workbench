@@ -44,7 +44,7 @@ function makeAgent(replay: readonly AgUiFrame[]): SessionAgent {
     streamKey: threadId,
     replay,
     onDecision: async () => "accepted",
-    onIdle: () => undefined,
+    onNeedRun: () => undefined,
     onRunState: () => undefined,
     onError: () => undefined,
   });
@@ -105,5 +105,44 @@ describe("会话 agent 的通道", () => {
       "TEXT_MESSAGE_END",
       "RUN_FINISHED",
     ]);
+  });
+
+  it("帧到了才请运行时开轮", async () => {
+    let requested = 0;
+    const agent = new SessionAgent({
+      streamKey: threadId,
+      replay: [],
+      onDecision: async () => "accepted",
+      onNeedRun: () => {
+        requested += 1;
+      },
+      onRunState: () => undefined,
+      onError: () => undefined,
+    });
+
+    for (const frame of runFrames("r1", "m1", "答复")) {
+      agent.pushFrame(frame);
+    }
+    expect(requested).toBe(0);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(requested).toBe(1);
+  });
+
+  it("攒着两轮时一条通道只接一轮", async () => {
+    const agent = makeAgent([]);
+    for (const frame of runFrames("r1", "m1", "第一轮")) {
+      agent.pushFrame(frame);
+    }
+    for (const frame of runFrames("r2", "m2", "第二轮")) {
+      agent.pushFrame(frame);
+    }
+
+    const first = collector();
+    await agent.connectAgent(undefined, first.subscriber);
+    expect(deltas(first.events)).toEqual(["第一轮"]);
+
+    const second = collector();
+    await agent.connectAgent(undefined, second.subscriber);
+    expect(deltas(second.events)).toEqual(["第二轮"]);
   });
 });

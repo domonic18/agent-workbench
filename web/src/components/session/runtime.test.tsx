@@ -1,11 +1,25 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { act, cleanup, render, screen, waitFor } from "@testing-library/react";
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import type { ReactNode } from "react";
+import { act, cleanup, screen, waitFor } from "@testing-library/react";
 import { getSession, sendSessionAction, sendSessionMessage } from "../../api/sessions.js";
 import { SessionAgent } from "./agent.js";
-import { SessionRuntimeProvider } from "./runtime.js";
 import { SessionThread } from "./SessionThread.js";
+import {
+  FakeSocket,
+  interruptFinish,
+  reasoningContent,
+  reasoningEnd,
+  reasoningMessageStart,
+  reasoningSpanEnd,
+  reasoningStart,
+  renderSession,
+  rows,
+  runStarted,
+  session,
+  successFinish,
+  textContent,
+  textEnd,
+  textStart,
+} from "./testkit.js";
 
 vi.mock("../../api/sessions.js", async () => {
   const actual = await vi.importActual<typeof import("../../api/sessions.js")>(
@@ -18,113 +32,6 @@ vi.mock("../../api/sessions.js", async () => {
     sendSessionMessage: vi.fn(),
   };
 });
-
-class FakeSocket {
-  static instances: FakeSocket[] = [];
-
-  readonly url: string;
-  onopen: (() => void) | null = null;
-  onmessage: ((event: { data: string }) => void) | null = null;
-  onclose: (() => void) | null = null;
-  onerror: (() => void) | null = null;
-  closed = false;
-
-  constructor(url: string) {
-    this.url = url;
-    FakeSocket.instances.push(this);
-  }
-
-  close(): void {
-    if (this.closed) {
-      return;
-    }
-    this.closed = true;
-    this.onclose?.();
-  }
-
-  open(): void {
-    this.onopen?.();
-  }
-
-  emit(frame: unknown): void {
-    this.onmessage?.({ data: JSON.stringify(frame) });
-  }
-}
-
-const session = {
-  streamKey: "cloud_web:scope:u1",
-  agentId: "agent-1",
-  origin: "web" as const,
-  chatId: null,
-  updatedAt: 1,
-};
-
-const runStarted = {
-  type: "RUN_STARTED",
-  threadId: session.streamKey,
-  runId: "r1",
-  input: {
-    threadId: session.streamKey,
-    runId: "r1",
-    messages: [{ id: "msg_1", role: "user", content: "在吗" }],
-    tools: [],
-    context: [],
-  },
-};
-
-/** 过程行：上游预览落在 AG-UI 的推理段 */
-const reasoningStart = { type: "REASONING_START", messageId: "rsn_1" };
-const reasoningMessageStart = {
-  type: "REASONING_MESSAGE_START",
-  messageId: "rsn_1",
-  role: "reasoning",
-};
-const reasoningContent = {
-  type: "REASONING_MESSAGE_CONTENT",
-  messageId: "rsn_1",
-  delta: "正在看…",
-};
-const reasoningEnd = { type: "REASONING_MESSAGE_END", messageId: "rsn_1" };
-/** 推理段的外层跨度：客户端校验 RUN_FINISHED 时不得有开着的推理段 */
-const reasoningSpanEnd = { type: "REASONING_END", messageId: "rsn_1" };
-
-const textStart = { type: "TEXT_MESSAGE_START", messageId: "msg_2", role: "assistant" };
-const textContent = { type: "TEXT_MESSAGE_CONTENT", messageId: "msg_2", delta: "答复" };
-const textEnd = { type: "TEXT_MESSAGE_END", messageId: "msg_2" };
-
-const interruptFinish = {
-  type: "RUN_FINISHED",
-  threadId: session.streamKey,
-  runId: "r1",
-  outcome: {
-    type: "interrupt",
-    interrupts: [{ id: "i1", reason: "permission_request", message: "要执行删除吗" }],
-  },
-};
-
-const successFinish = {
-  type: "RUN_FINISHED",
-  threadId: session.streamKey,
-  runId: "r1",
-  outcome: { type: "success" },
-};
-
-function rows(frames: unknown[]): { seq: number; payload: unknown }[] {
-  return frames.map((payload, index) => ({ seq: index + 1, payload }));
-}
-
-function renderSession(children: ReactNode) {
-  const client = new QueryClient({
-    defaultOptions: { queries: { retry: false } },
-  });
-  return render(
-    <QueryClientProvider client={client}>
-      <SessionRuntimeProvider streamKey={session.streamKey}>
-        {children}
-      </SessionRuntimeProvider>
-    </QueryClientProvider>,
-  );
-}
 
 describe("会话屏运行时", () => {
   beforeEach(() => {
@@ -170,105 +77,6 @@ describe("会话屏运行时", () => {
     await waitFor(() => {
       expect(sendSessionAction).toHaveBeenCalledWith(session.streamKey, "i1", "allow");
     });
-  });
-
-  it("过程行落成推理段，与正文同属一条助手消息", async () => {
-    vi.mocked(getSession).mockResolvedValue({
-      session,
-      events: rows([
-        runStarted,
-        reasoningStart,
-        reasoningMessageStart,
-        reasoningContent,
-        reasoningEnd,
-        reasoningSpanEnd,
-        textStart,
-        textContent,
-        textEnd,
-      ]),
-    } as never);
-
-    renderSession(<SessionThread />);
-
-    expect(await screen.findByText("在吗")).toBeDefined();
-    expect(await screen.findByText("答复")).toBeDefined();
-    // 过程行收在折叠组里
-    expect(screen.getByText(/过程 1 行/)).toBeDefined();
-    expect(screen.queryByText("正在看…")).toBeNull();
-  });
-
-  it("断线后状态显示连接中断而不是就绪", async () => {
-    vi.mocked(getSession).mockResolvedValue({
-      session,
-      events: rows([
-        runStarted,
-        reasoningStart,
-        reasoningMessageStart,
-        reasoningContent,
-        reasoningEnd,
-        reasoningSpanEnd,
-        textStart,
-        textContent,
-        textEnd,
-        successFinish,
-      ]),
-    } as never);
-
-    renderSession(<SessionThread />);
-    expect(await screen.findByText("答复")).toBeDefined();
-
-    const socket = FakeSocket.instances[0];
-    await act(async () => {
-      socket?.open();
-    });
-    expect(await screen.findByText("就绪")).toBeDefined();
-
-    act(() => {
-      socket?.close();
-    });
-
-    expect(await screen.findByText("连接中断")).toBeDefined();
-    expect(screen.queryByText("就绪")).toBeNull();
-  });
-
-  it("发消息走会话输入接口，用户消息先上屏", async () => {
-    vi.mocked(getSession).mockResolvedValue({
-      session,
-      events: rows([
-        runStarted,
-        reasoningStart,
-        reasoningMessageStart,
-        reasoningContent,
-        reasoningEnd,
-        reasoningSpanEnd,
-        textStart,
-        textContent,
-        textEnd,
-        successFinish,
-      ]),
-    } as never);
-    vi.mocked(sendSessionMessage).mockResolvedValue({ runId: "r2" });
-
-    renderSession(<SessionThread />);
-    const input = await screen.findByLabelText("消息");
-    await act(async () => {
-      const setter = Object.getOwnPropertyDescriptor(
-        window.HTMLTextAreaElement.prototype,
-        "value",
-      )?.set;
-      setter?.call(input, "帮我看看");
-      input.dispatchEvent(new Event("input", { bubbles: true }));
-    });
-
-    const send = screen.getByRole("button", { name: "发送" });
-    await act(async () => {
-      send.click();
-    });
-
-    await waitFor(() => {
-      expect(sendSessionMessage).toHaveBeenCalledWith(session.streamKey, "帮我看看");
-    });
-    expect(await screen.findByText("帮我看看")).toBeDefined();
   });
 
   it("历史里已结束的轮次不会让运行时反复重开通道", async () => {
