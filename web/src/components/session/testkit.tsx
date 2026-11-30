@@ -4,7 +4,7 @@
  * 单独一个模块是为了让测试文件本身别太长——两个测试文件共用同一套夹具。
  */
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { render } from "@testing-library/react";
+import { act, render } from "@testing-library/react";
 import type { ReactNode } from "react";
 import type { AgUiFrame } from "./protocol.js";
 import { SessionRuntimeProvider } from "./runtime.js";
@@ -138,4 +138,73 @@ export function renderSession(children: ReactNode) {
       </SessionRuntimeProvider>
     </QueryClientProvider>,
   );
+}
+
+export interface EmitRoundOptions {
+  runId: string;
+  messageId: string;
+  /** 助手正文 */
+  text: string;
+  /** RUN_STARTED 里回显的用户消息 */
+  userText?: string;
+  /** RUN_FINISHED 的 outcome */
+  outcome: unknown;
+}
+
+/**
+ * 线上到达的一轮：RUN_STARTED 先到（运行时据此开轮），正文随后，最后收尾。
+ * 逐段投递而不是一口气灌完——真实链路就是这么分帧到的。
+ */
+export async function emitRound(
+  socket: FakeSocket | undefined,
+  options: EmitRoundOptions,
+): Promise<void> {
+  const { runId, messageId, text, outcome } = options;
+  await act(async () => {
+    socket?.emit({
+      type: "RUN_STARTED",
+      threadId: session.streamKey,
+      runId,
+      input: {
+        threadId: session.streamKey,
+        runId,
+        messages:
+          options.userText === undefined
+            ? []
+            : [{ id: `${messageId}_u`, role: "user", content: options.userText }],
+        tools: [],
+        context: [],
+      },
+    });
+    await new Promise((resolve) => setTimeout(resolve, 20));
+  });
+  await act(async () => {
+    socket?.emit({
+      type: "TEXT_MESSAGE_START",
+      threadId: session.streamKey,
+      runId,
+      messageId,
+      role: "assistant",
+    });
+    socket?.emit({
+      type: "TEXT_MESSAGE_CONTENT",
+      threadId: session.streamKey,
+      runId,
+      messageId,
+      delta: text,
+    });
+    socket?.emit({
+      type: "TEXT_MESSAGE_END",
+      threadId: session.streamKey,
+      runId,
+      messageId,
+    });
+    await new Promise((resolve) => setTimeout(resolve, 20));
+  });
+  await act(async () => {
+    socket?.emit({ type: "RUN_FINISHED", threadId: session.streamKey, runId, outcome });
+  });
+  await act(async () => {
+    await new Promise((resolve) => setTimeout(resolve, 50));
+  });
 }
