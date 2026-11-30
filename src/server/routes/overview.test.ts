@@ -77,7 +77,7 @@ describe("overview 路由", () => {
       createdAt: AT,
     });
     await db.run("UPDATE machine SET last_seen_at = ? WHERE id = 'm1'", AT - 60_000);
-    insertAgent(db, {
+    await insertAgent(db, {
       id: "a1",
       machineId: "m1",
       runtime: "claude_code",
@@ -88,7 +88,7 @@ describe("overview 路由", () => {
       allowedTargetsJson: "[]",
       createdAt: AT,
     });
-    insertAgent(db, {
+    await insertAgent(db, {
       id: "a2",
       machineId: null,
       runtime: "workbuddy",
