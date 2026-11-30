@@ -45,7 +45,13 @@ export function SessionThread() {
           </Button>
         </div>
       )}
-      <SessionComposer onSend={send} disabled={awaiting} />
+      <SessionComposer
+        onSend={send}
+        disabled={awaiting || running}
+        placeholder={
+          awaiting ? "有待批事项待处置" : running ? "上一轮还在跑" : "给 Agent 发消息"
+        }
+      />
     </div>
   );
 }
@@ -234,13 +240,14 @@ function SessionInterruptCard({
 function SessionComposer({
   onSend,
   disabled,
+  placeholder,
 }: {
   onSend: (content: string) => Promise<void>;
   disabled: boolean;
+  placeholder: string;
 }) {
   const [text, setText] = useState("");
   const [sending, setSending] = useState(false);
-
   async function submit(): Promise<void> {
     const content = text.trim();
     if (disabled || sending || content === "") {
@@ -275,7 +282,7 @@ function SessionComposer({
         className="min-h-[64px]"
         value={text}
         disabled={disabled}
-        placeholder={disabled ? "有待批事项待处置" : "给 Agent 发消息"}
+        placeholder={placeholder}
         onChange={(event) => {
           setText(event.target.value);
         }}

@@ -138,8 +138,8 @@ function SessionRuntimeInner({ detail, children }: SessionRuntimeInnerProps) {
   const [error, setError] = useState<string | null>(null);
   const runtimeRef = useRef<AgUiAssistantRuntime | null>(null);
 
-  /** 通道空转后重开被动通道；待批未处置时运行时会拒绝，此时静默跳过 */
-  const reopen = useCallback(() => {
+  /** 该轮的帧到了：请运行时开一轮接它们 */
+  const openRun = useCallback(() => {
     const runtime = runtimeRef.current;
     if (runtime === null) {
       return;
@@ -157,15 +157,15 @@ function SessionRuntimeInner({ detail, children }: SessionRuntimeInnerProps) {
           const result = await sendSessionAction(streamKey, interruptId, decision);
           return result.alreadyHandled === true ? "already" : "accepted";
         },
-        onIdle: () => {
-          reopen();
+        onNeedRun: () => {
+          openRun();
         },
         onRunState: setRunning,
         onError: (failure) => {
           setError(failure.message);
         },
       }),
-    [streamKey, history, reopen],
+    [streamKey, history, openRun],
   );
 
   const historyAdapter = useMemo<ThreadHistoryAdapter>(
@@ -209,13 +209,15 @@ function SessionRuntimeInner({ detail, children }: SessionRuntimeInnerProps) {
       if (trimmed === "") {
         return;
       }
-      // 先本地追加：这条用户消息必须排在服务端那条助手消息前面
-      runtimeRef.current?.thread.append({
-        role: "user",
-        content: [{ type: "text", text: trimmed }],
-        startRun: false,
-      });
       try {
+        // 先本地追加：这条用户消息必须排在服务端那条助手消息前面。
+        // **等它落进线程再发上游**——该轮的 run 是帧到了才开的，那时线程头就是
+        // 这条用户消息，助手消息才会挂在它下面。
+        await runtimeRef.current?.thread.append({
+          role: "user",
+          content: [{ type: "text", text: trimmed }],
+          startRun: false,
+        });
         await sendSessionMessage(streamKey, trimmed);
       } catch (failure) {
         setError(messageOf(failure));

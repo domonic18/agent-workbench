@@ -17,7 +17,15 @@ export default defineConfig({
   server: {
     port: 5173,
     proxy: {
-      "/api": "http://127.0.0.1:8787",
+      // 写接口与 WebSocket 都走控制台。代理默认改写 Host（changeOrigin），
+      // 控制台的跨站校验比对 Origin 与 Host——不同源就拒写，故把 Origin 一并改写成
+      // 目标源。`ws: true` 是会话屏的 AG-UI over WebSocket 通道所需。
+      "/api": {
+        target: "http://127.0.0.1:8787",
+        ws: true,
+        changeOrigin: true,
+        headers: { origin: "http://127.0.0.1:8787" },
+      },
       // 安装脚本由控制台下发,开发期与生产同源路径
       "/artifacts": "http://127.0.0.1:8787",
     },
