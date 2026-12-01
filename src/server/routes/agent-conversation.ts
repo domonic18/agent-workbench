@@ -36,6 +36,8 @@ const conversationSchema = z.object({
   ccProject: z.string().trim().max(200).optional(),
   /** cc-connect 里 cloud_web 平台实例名；缺省用 console */
   ccPlatformName: z.string().trim().min(1).max(64).optional(),
+  /** 飞书会话镜像开关；经典形态下开它即旁路观察该 Agent 的飞书会话 */
+  mirrorEnabled: z.boolean().optional(),
 });
 
 export function registerAgentConversationRoutes(
@@ -61,6 +63,7 @@ export function registerAgentConversationRoutes(
         mode,
         ccProject: record?.ccProject ?? agent.project,
         ccPlatformName: record?.ccPlatformName ?? CONSOLE_PLATFORM,
+        mirrorEnabled: record?.mirrorEnabled ?? false,
         enabledAt: record?.enabledAt ?? 0,
       },
       guide: managedGuide(record?.ccPlatformName ?? CONSOLE_PLATFORM),
@@ -82,6 +85,7 @@ export function registerAgentConversationRoutes(
       mode: parsed.data.mode,
       ccProject: parsed.data.ccProject ?? agent.project,
       ccPlatformName: parsed.data.ccPlatformName ?? CONSOLE_PLATFORM,
+      mirrorEnabled: parsed.data.mirrorEnabled,
       enabledAt: now(),
     });
     await options.onChanged?.();

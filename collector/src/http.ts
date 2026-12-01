@@ -4,6 +4,10 @@ import type {
   ConfigAckResponse,
   DiscoveryReport,
   PullConfigResponse,
+  SessionInjectionAckRequest,
+  SessionInjectionPullRequest,
+  SessionInjectionPullResponse,
+  SessionMirrorRequestBody,
 } from "../../src/shared/aw-node-wire.js";
 
 export interface OutgoingEvent {
@@ -108,6 +112,12 @@ export interface ConsoleClient {
   ackConfig(acks: ConfigAckRequest["agents"]): Promise<ConfigAckResponse>;
   /** 宣告派发会话进程退出;无 running run 时控制台返回 run_id=null,幂等 */
   postRunEnd(request: RunEndRequest): Promise<{ run_id: string | null }>;
+  /** 镜像增量上报:cc-connect 会话历史与飞书富媒体 */
+  postSessionMirror(request: SessionMirrorRequestBody): Promise<{ ok: boolean }>;
+  /** 拉取待注入的控制台消息 */
+  pullSessionInjections(projects: string[]): Promise<SessionInjectionPullResponse>;
+  /** 回执注入结果 */
+  ackSessionInjection(request: SessionInjectionAckRequest): Promise<{ ok: boolean }>;
 }
 
 function asProjects(value: unknown): string[] {
@@ -236,6 +246,29 @@ export function createConsoleClient(options: ConsoleClientOptions): ConsoleClien
       })) as Record<string, unknown> | null;
       const runId = body?.run_id;
       return { run_id: typeof runId === "string" ? runId : null };
+    },
+
+    async postSessionMirror(requestBody) {
+      await request(`${options.baseUrl}/api/aw-node/session-mirror`, {
+        method: "POST",
+        body: JSON.stringify(requestBody),
+      });
+      return { ok: true };
+    },
+
+    async pullSessionInjections(projects) {
+      return (await request(`${options.baseUrl}/api/aw-node/session-injection/pull`, {
+        method: "POST",
+        body: JSON.stringify({ projects } satisfies SessionInjectionPullRequest),
+      })) as SessionInjectionPullResponse;
+    },
+
+    async ackSessionInjection(requestBody: SessionInjectionAckRequest) {
+      await request(`${options.baseUrl}/api/aw-node/session-injection/ack`, {
+        method: "POST",
+        body: JSON.stringify(requestBody),
+      });
+      return { ok: true };
     },
   };
 }

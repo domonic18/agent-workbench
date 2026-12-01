@@ -76,7 +76,7 @@ export function SessionsPage() {
             empty={
               <EmptyState
                 title="还没有会话"
-                description="新建一条会话，或在飞书里给托管 Agent 发一条消息"
+                description="新建一条会话，或在飞书里给开启镜像的 Agent 发一条消息——飞书侧的会话会自动出现在这里"
               />
             }
             columns={[

@@ -21,7 +21,7 @@ import {
 } from "../../store/repositories/agent-conversation.js";
 import { readAgentFeishuCredential } from "../../store/repositories/agent-feishu-credential.js";
 import type { SessionDecision } from "../../shared/constants.js";
-import type { SessionInputService } from "../input/service.js";
+import type { SessionInputService } from "../input/contracts.js";
 import { platformSegment } from "../keys/keys.js";
 
 /** 飞书侧来的一条消息（连接器已剥掉 @ 占位符） */

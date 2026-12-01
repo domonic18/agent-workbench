@@ -38,9 +38,31 @@ describe("agent_conversation 仓储", () => {
       mode: "managed",
       ccProject: "proj",
       ccPlatformName: "console",
+      mirrorEnabled: false,
       enabledAt: 100,
     });
     expect(await findAgentConversation(db, "agt_a")).toEqual(record);
+  });
+
+  it("镜像形态开关可开可关", async () => {
+    const on = await upsertAgentConversation(db, {
+      agentId: "agt_a",
+      mode: "classic",
+      ccProject: "proj",
+      ccPlatformName: "console",
+      mirrorEnabled: true,
+      enabledAt: 100,
+    });
+    expect(on.mirrorEnabled).toBe(true);
+    const off = await upsertAgentConversation(db, {
+      agentId: "agt_a",
+      mode: "classic",
+      ccProject: "proj",
+      ccPlatformName: "console",
+      mirrorEnabled: false,
+      enabledAt: 200,
+    });
+    expect(off.mirrorEnabled).toBe(false);
   });
 
   it("切回经典形态保留首次开启时间", async () => {

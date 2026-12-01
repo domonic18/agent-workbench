@@ -98,6 +98,83 @@ export interface ConfigAckResponse {
   acked: string[];
 }
 
+/* ------------------------------------------------------------------ *
+ * 飞书会话镜像（控制台旁路观察 cc-connect 的飞书会话，不托管入口）
+ * ------------------------------------------------------------------ */
+
+/** 镜像里的一条历史条目（cc-connect 会话历史，文本） */
+export interface SessionMirrorEntry {
+  role: "user" | "assistant";
+  content: string;
+  /** cc-connect 历史条目的时间戳（RFC3339，带时区偏移） */
+  timestamp: string;
+}
+
+/** 镜像里的一条富媒体（飞书群里 bot 发出的图片/文件） */
+export interface SessionMirrorAttachment {
+  /** 飞书消息 id；去重键 */
+  message_id: string;
+  /** 消息创建时间（epoch ms）；控制台据此把附件归到某一轮 */
+  created_at: number;
+  kind: "image" | "file" | "audio" | "media";
+  name: string;
+  mime: string;
+  size: number;
+  /** 资源字节（base64）；超限或未取到时只带元数据 */
+  data_base64?: string | undefined;
+}
+
+/** 一条被镜像的 cc-connect 会话 */
+export interface SessionMirrorSession {
+  /** cc-connect 会话键，即飞书会话键：feishu:<chat_id>:<open_id> */
+  session_key: string;
+  /** cc-connect 侧会话 id（同一 session_key 可能有多个，只镜像 active 的那条） */
+  session_id: string;
+  /** Agent 侧会话 id：上下文指纹 */
+  agent_session_id: string;
+  /** 飞书群 id（会话键第二段） */
+  chat_id: string;
+  /** 本次新增的历史条目 */
+  entries: SessionMirrorEntry[];
+  /** 本次新增的富媒体 */
+  attachments: SessionMirrorAttachment[];
+}
+
+/** POST /api/aw-node/session-mirror 请求体 */
+export interface SessionMirrorRequestBody {
+  /** cc-connect 项目名；控制台据此定位 Agent */
+  agent_project: string;
+  sessions: SessionMirrorSession[];
+}
+
+/** POST /api/aw-node/session-injection/pull 请求体：本机负责的 cc-connect 项目 */
+export interface SessionInjectionPullRequest {
+  projects: string[];
+}
+
+/** 待注入的一条控制台消息 */
+export interface SessionInjectionItem {
+  id: number;
+  stream_key: string;
+  /** cc-connect 项目名 */
+  project: string;
+  /** cc-connect 会话键（飞书会话键） */
+  session_key: string;
+  content: string;
+}
+
+/** POST /api/aw-node/session-injection/pull 响应体 */
+export interface SessionInjectionPullResponse {
+  items: SessionInjectionItem[];
+}
+
+/** POST /api/aw-node/session-injection/ack 请求体 */
+export interface SessionInjectionAckRequest {
+  id: number;
+  ok: boolean;
+  error?: string | undefined;
+}
+
 /** GET /api/a2a/inbox 响应中的单条消息 */
 export interface A2aInboxItem {
   msg_id: string;

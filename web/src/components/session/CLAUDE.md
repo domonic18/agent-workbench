@@ -68,3 +68,20 @@
   `pages/` 不出现 assistant-ui 类型。
 - **样式只走项目 Tailwind v3 令牌**：不引 assistant-ui 自带主题，
   不产生第二套 token 体系。
+
+## 镜像会话（非托管形态，2026-12-01）
+
+- **镜像帧与托管帧同构**：同一套 AG-UI 契约（`TEXT_MESSAGE_*` + 附件
+  `ACTIVITY_SNAPSHOT`），传输 / 运行时 / 历史归约**不区分形态**——服务端装配时
+  已把两态折成同一帧形。差别只有两个：镜像帧没有 `rawEvent`、镜像轮没有
+  过程行（`REASONING_*`）与待批 interrupt。
+- **附件渲染按 data part 名认**：`ACTIVITY_SNAPSHOT`（`activityType='attachment'`）
+  在历史归约与运行时里都映射成 `agui-activity/attachment` data part，
+  `SessionThread.tsx` 按名注册渲染器：image → 可点开原图的 `<img>`，
+  其余 → 文件卡片（图标 + 文件名 + 大小 + 下载）。附件 URL 是控制台代理
+  `/api/sessions/:key/attachments/:id`，不走飞书原始地址。
+- **镜像态识别只看 `session.origin === 'feishu'`**：状态行加「镜像会话」徽标，
+  提示「权限待批请在飞书里处理」；待批卡片逻辑不动（镜像会话没有 interrupt，
+  自然不出现）。
+- **镜像会话不新建**：会话由飞书侧自然产生，清单页只在发现后可发言；
+  输入框照用（判定链在服务端），答复要等轮询带回（无逐字流式，整轮一次出现）。

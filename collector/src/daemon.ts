@@ -19,6 +19,9 @@ import { createLogger, type Logger } from "./log.js";
 import { acquireLock, type SingleInstanceLock } from "./lock.js";
 import { createPusher, type Pusher } from "./push.js";
 import { createScanCycle } from "./scan-cycle.js";
+import { createSessionMirrorCycle } from "./session-mirror.js";
+import { createSessionInjectCycle } from "./session-inject.js";
+import { createFeishuTokenProvider } from "./feishu-token.js";
 import { loadState, saveState, type PersistedState } from "./state.js";
 import { Spool } from "./spool.js";
 
@@ -165,6 +168,28 @@ export function createDaemon(deps: DaemonDeps): CollectorDaemon {
     logger,
     now,
   });
+  // 飞书会话镜像(AW_MIRROR_MS=0 关闭):本机 cc-connect 只读轮询,控制台旁路观察
+  const mirror =
+    config.mirrorMs > 0
+      ? createSessionMirrorCycle({
+          client,
+          configs: config.ccConnectConfigs,
+          stateDir: config.stateDir,
+          tokens: createFeishuTokenProvider({ fetchImpl: fetch, now }),
+          logger,
+          now,
+        })
+      : null;
+  // 控制台注入执行:与镜像同一节奏,AW_MIRROR_MS=0 一并关闭会话平面
+  const inject =
+    config.mirrorMs > 0
+      ? createSessionInjectCycle({
+          client,
+          configs: config.ccConnectConfigs,
+          logger,
+        })
+      : null;
+  let mirrorTimer: ReturnType<typeof setInterval> | null = null;
 
   async function runOnce(): Promise<void> {
     await scanCycle.scanOnce();
@@ -211,6 +236,10 @@ export function createDaemon(deps: DaemonDeps): CollectorDaemon {
     if (dispatchTimer !== null) {
       clearInterval(dispatchTimer);
       dispatchTimer = null;
+    }
+    if (mirrorTimer !== null) {
+      clearInterval(mirrorTimer);
+      mirrorTimer = null;
     }
     dispatch?.stop();
     saveState(config.stateDir, state);
@@ -273,6 +302,15 @@ export function createDaemon(deps: DaemonDeps): CollectorDaemon {
       dispatchTimer = setInterval(() => {
         void dispatch.once();
       }, config.dispatchMs);
+    }
+    if (mirror !== null) {
+      logger.info("会话镜像已挂载", { mirrorMs: config.mirrorMs });
+      void mirror.once();
+      void inject?.once();
+      mirrorTimer = setInterval(() => {
+        void mirror.once();
+        void inject?.once();
+      }, config.mirrorMs);
     }
     void loop();
     await stopped;
