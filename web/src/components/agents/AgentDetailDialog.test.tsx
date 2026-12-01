@@ -36,6 +36,7 @@ function agent(): AgentRosterSummary {
     totalTokens: 1200,
     openTasks: 1,
     lastRunAt: null,
+    mirrorEnabled: false,
   };
 }
 

@@ -82,6 +82,7 @@ interface AgentRosterDto extends AgentDto {
   totalTokens: number;
   openTasks: number;
   lastRunAt: number | null;
+  mirrorEnabled: boolean;
 }
 
 function toUsageLimitDto(row: UsageLimitRecord): UsageLimitDto {
@@ -147,6 +148,7 @@ function toAgentRosterDto(
     totalTokens: row.totalTokens,
     openTasks: row.openTasks,
     lastRunAt: row.lastRunAt,
+    mirrorEnabled: row.mirrorEnabled,
   };
 }
 

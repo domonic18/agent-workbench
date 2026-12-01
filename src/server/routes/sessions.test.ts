@@ -359,4 +359,28 @@ describe("会话 HTTP 接口", () => {
     expect(after.json().guide.platformName).toBe("console");
     expect(after.json().guide.gatewayPath).toBe("/bridge/cwip");
   });
+
+  it("镜像开关只动 mirrorEnabled：缺省的 ccProject 等字段保留现值", async () => {
+    await upsertAgentConversation(db, {
+      agentId: AGENT_ID,
+      mode: "classic",
+      ccProject: "custom-proj",
+      ccPlatformName: "custom-platform",
+      mirrorEnabled: false,
+      enabledAt: 1,
+    });
+    const toggled = await app.inject({
+      method: "PUT",
+      url: `/api/agents/${AGENT_ID}/conversation`,
+      headers: writeHeaders("k9"),
+      payload: { mirrorEnabled: true },
+    });
+    expect(toggled.statusCode).toBe(200);
+    expect(toggled.json().conversation).toMatchObject({
+      mode: "classic",
+      ccProject: "custom-proj",
+      ccPlatformName: "custom-platform",
+      mirrorEnabled: true,
+    });
+  });
 });

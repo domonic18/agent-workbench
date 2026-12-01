@@ -29,6 +29,8 @@ export interface AgentRosterRow {
   /** 未收口任务数:assignee 是本 Agent 且任务未 done/cancelled */
   openTasks: number;
   lastRunAt: number | null;
+  /** 飞书会话镜像开关:开启后控制台旁路观察该 Agent 的 cc-connect 飞书会话 */
+  mirrorEnabled: boolean;
 }
 
 const ROSTER_COLUMNS = `
@@ -43,7 +45,8 @@ const ROSTER_COLUMNS = `
   COALESCE(r."totalRuns", 0) AS "totalRuns",
   COALESCE(tok."totalTokens", 0) AS "totalTokens",
   COALESCE(t."openTasks", 0) AS "openTasks",
-  r."lastRunAt"
+  r."lastRunAt",
+  COALESCE(c.mirror_enabled, false) AS "mirrorEnabled"
 `;
 
 export interface AgentRosterQuery {
@@ -66,6 +69,7 @@ export async function listAgentRosterRows(
     `SELECT ${ROSTER_COLUMNS}
      FROM agent a
      LEFT JOIN machine m ON m.id = a.machine_id
+     LEFT JOIN agent_conversation c ON c.agent_id = a.id
      LEFT JOIN (
        SELECT agent_id, COUNT(*) AS "totalRuns", MAX(last_seen_at) AS "lastRunAt"
          FROM agent_run GROUP BY agent_id
