@@ -80,10 +80,55 @@ export async function appendSessionEvents(
 }
 
 /**
+ * 对账镜像流的已见条目数（arch/08 镜像节）。
+ *
+ * 每条镜像条目恰好落一个无 `#` 后缀的头键：user 条目是 `mirror:usr:<指纹>`、
+ * assistant 条目是 `mirror:txt:<指纹>`（同批其余帧带 `#序号` 后缀）。
+ * 控制台注入的轮没有 mirror 键，RUN_STARTED 由 startRun 落（origin=web），
+ * 单独计——aw-node 报的窗口条数含注入回显，两边口径要补齐才不误报回填。
+ */
+export async function countMirroredEntries(
+  db: Db,
+  streamKey: string,
+): Promise<{ mirrored: number; injected: number }> {
+  const row = await db.get<{ mirrored: number; injected: number }>(
+    `SELECT
+       COUNT(*) FILTER (WHERE
+         (dedupe_key LIKE 'mirror:usr:%' OR dedupe_key LIKE 'mirror:txt:%')
+         AND dedupe_key NOT LIKE '%#%') AS "mirrored",
+       COUNT(*) FILTER (WHERE
+         type = 'RUN_STARTED'
+         AND payload_json::jsonb #> '{metadata,aw}' ->> 'origin' = 'web') AS "injected"
+     FROM session_event
+     WHERE stream_key = ?`,
+    streamKey,
+  );
+  return {
+    mirrored: Number(row?.mirrored ?? 0),
+    injected: Number(row?.injected ?? 0),
+  };
+}
+
+/** 取流内最近的 RUN_STARTED 原文（新→旧；镜像的注入回显判定用） */
+export async function listRecentRunStartedPayloads(
+  db: Db,
+  streamKey: string,
+  limit: number,
+): Promise<Record<string, unknown>[]> {
+  const rows = (await db.all(
+    `SELECT payload_json AS "payloadJson" FROM session_event
+     WHERE stream_key = ? AND type = 'RUN_STARTED'
+     ORDER BY seq DESC LIMIT ?`,
+    streamKey,
+    limit,
+  )) as { payloadJson: string }[];
+  return rows.map((row) => parseJsonObject(row.payloadJson));
+}
+
+/**
  * 一次取多条流的**轮次级事件**（`RUN_STARTED` / `RUN_FINISHED`）。
  * 清单页要按流推导未决待批数：逐流扫全量太贵，只取轮次级事件一次查完。
- */
-export async function listSessionRunEvents(
+ */export async function listSessionRunEvents(
   db: Db,
   streamKeys: readonly string[],
 ): Promise<{ streamKey: string; type: string; payload: Record<string, unknown> }[]> {

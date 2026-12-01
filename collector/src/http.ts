@@ -8,6 +8,7 @@ import type {
   SessionInjectionPullRequest,
   SessionInjectionPullResponse,
   SessionMirrorRequestBody,
+  SessionMirrorResponse,
 } from "../../src/shared/aw-node-wire.js";
 
 export interface OutgoingEvent {
@@ -112,8 +113,8 @@ export interface ConsoleClient {
   ackConfig(acks: ConfigAckRequest["agents"]): Promise<ConfigAckResponse>;
   /** 宣告派发会话进程退出;无 running run 时控制台返回 run_id=null,幂等 */
   postRunEnd(request: RunEndRequest): Promise<{ run_id: string | null }>;
-  /** 镜像增量上报:cc-connect 会话历史与飞书富媒体 */
-  postSessionMirror(request: SessionMirrorRequestBody): Promise<{ ok: boolean }>;
+  /** 镜像增量上报:cc-connect 会话历史与飞书富媒体;应答带 backfill 要求重推缺头部历史的会话 */
+  postSessionMirror(request: SessionMirrorRequestBody): Promise<SessionMirrorResponse>;
   /** 拉取待注入的控制台消息 */
   pullSessionInjections(projects: string[]): Promise<SessionInjectionPullResponse>;
   /** 回执注入结果 */
@@ -249,11 +250,10 @@ export function createConsoleClient(options: ConsoleClientOptions): ConsoleClien
     },
 
     async postSessionMirror(requestBody) {
-      await request(`${options.baseUrl}/api/aw-node/session-mirror`, {
+      return (await request(`${options.baseUrl}/api/aw-node/session-mirror`, {
         method: "POST",
         body: JSON.stringify(requestBody),
-      });
-      return { ok: true };
+      })) as SessionMirrorResponse;
     },
 
     async pullSessionInjections(projects) {

@@ -64,6 +64,7 @@ const mirrorSchema = z.object({
             }),
           )
           .max(50),
+        history_count: z.number().int().min(0).optional(),
       }),
     )
     .max(50),
@@ -110,11 +111,11 @@ export function registerAwNodeSessionRoutes(
         return invalidSchema(reply, parsed.error);
       }
       if (options.mirror === undefined) {
-        return { ok: true, sessions: 0 };
+        return { ok: true, sessions: 0, backfill: [] };
       }
       const result = await options.mirror.ingest({ machineId: machine.id, body: parsed.data });
       await touchHeartbeat(db, machine.id, now());
-      return { ok: true, sessions: result.sessions };
+      return { ok: true, sessions: result.sessions, backfill: result.backfill };
     },
   );
 

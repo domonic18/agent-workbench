@@ -5,12 +5,13 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import type { ConsoleClient } from "./http.js";
 import { createSessionMirrorCycle } from "./session-mirror.js";
 import { createFeishuTokenProvider } from "./feishu-token.js";
-import type { SessionMirrorRequestBody } from "../../src/shared/aw-node-wire.js";
+import type { SessionMirrorRequestBody, SessionMirrorResponse } from "../../src/shared/aw-node-wire.js";
 
 /**
  * 镜像周期用例：假 cc-connect 管理 API + 假飞书 API，断言增量的形状与游标推进。
  *
- * 关键断言：只报增量、无变化不上报、附件按 messageId 去重、丢游标重报不出错。
+ * 关键断言：只报增量、无变化也报清单（带窗口条数供控制台对账）、附件按
+ * messageId 去重、控制台回 backfill 时历史游标重置下轮整窗重推。
  */
 
 const CONFIG_TOML = `
@@ -47,6 +48,8 @@ interface Harness {
 
 class FakeConsole implements ConsoleClient {
   mirrors: SessionMirrorRequestBody[] = [];
+  /** 控制台应答里要求重推全窗口的会话键 */
+  backfill: string[] = [];
 
   async postBatch(): Promise<never> {
     throw new Error("unused");
@@ -72,9 +75,9 @@ class FakeConsole implements ConsoleClient {
   async postRunEnd(): Promise<{ run_id: string | null }> {
     return { run_id: null };
   }
-  async postSessionMirror(request: SessionMirrorRequestBody): Promise<{ ok: boolean }> {
+  async postSessionMirror(request: SessionMirrorRequestBody): Promise<SessionMirrorResponse> {
     this.mirrors.push(request);
-    return { ok: true };
+    return { ok: true, sessions: request.sessions.length, backfill: this.backfill };
   }
   async pullSessionInjections(): Promise<{ items: never[] }> {
     return { items: [] };
@@ -184,7 +187,7 @@ afterEach(() => {
 });
 
 describe("会话镜像周期", () => {
-  it("首轮上报全部历史，游标落盘后不再重报", async () => {
+  it("首轮上报全部历史，之后每轮报清单但只带增量", async () => {
     const h = harness();
     await h.once();
     expect(h.client.mirrors).toHaveLength(1);
@@ -194,15 +197,19 @@ describe("会话镜像周期", () => {
     expect(mirror.sessions[0]?.session_key).toBe("feishu:oc_chat1:ou_me");
     expect(mirror.sessions[0]?.agent_session_id).toBe("ag-1");
     expect(mirror.sessions[0]?.entries).toHaveLength(2);
+    expect(mirror.sessions[0]?.history_count).toBe(2);
     expect(mirror.sessions[0]?.entries[0]).toEqual({
       role: "user",
       content: "你好",
       timestamp: "2026-11-30T10:00:00+08:00",
     });
 
-    // 无变化：第二轮不上报
+    // 无变化：清单照报（窗口条数供控制台对账），但不再带条目
     await h.once();
-    expect(h.client.mirrors).toHaveLength(1);
+    expect(h.client.mirrors).toHaveLength(2);
+    const inventory = h.client.mirrors[1]!;
+    expect(inventory.sessions[0]?.entries).toHaveLength(0);
+    expect(inventory.sessions[0]?.history_count).toBe(2);
   });
 
   it("有新条目时只报增量", async () => {
@@ -260,7 +267,38 @@ describe("会话镜像周期", () => {
 
     // 第二轮：同一消息不重报
     await h.once();
+    expect(h.client.mirrors).toHaveLength(2);
+    expect(h.client.mirrors[1]!.sessions[0]!.attachments).toHaveLength(0);
+  });
+
+  it("控制台回 backfill 时重置历史游标：下轮整窗重推，附件游标保留", async () => {
+    const h = harness();
+    h.feishuMessages.push({
+      message_id: "om_bf",
+      msg_type: "image",
+      create_time: "1764470400000",
+      sender: { id: "ou_bot", id_type: "open_id", sender_type: "app" },
+      body: { content: JSON.stringify({ image_key: "img_v2_bf" }) },
+    });
+    await h.once();
     expect(h.client.mirrors).toHaveLength(1);
+    // 控制台说自己缺头部历史：本轮仍是清单上报，应答到达后历史游标被重置
+    h.client.backfill = ["feishu:oc_chat1:ou_me"];
+    await h.once();
+    expect(h.client.mirrors).toHaveLength(2);
+    expect(h.client.mirrors[1]!.sessions[0]?.entries).toHaveLength(0);
+    h.client.backfill = [];
+    // 下轮：游标已重置，历史整窗重推（附件游标保留，不重下）
+    await h.once();
+    expect(h.client.mirrors).toHaveLength(3);
+    const pushed = h.client.mirrors[2]!;
+    expect(pushed.sessions[0]?.entries).toHaveLength(2);
+    expect(pushed.sessions[0]?.history_count).toBe(2);
+    expect(pushed.sessions[0]?.attachments).toHaveLength(0);
+    // 再下一轮恢复只报清单
+    await h.once();
+    expect(h.client.mirrors).toHaveLength(4);
+    expect(h.client.mirrors[3]!.sessions[0]?.entries).toHaveLength(0);
   });
 
   it("人在群里发的消息不算镜像内容", async () => {
