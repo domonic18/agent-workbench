@@ -5,6 +5,7 @@ import { SessionAgent } from "./agent.js";
 import { SessionThread } from "./SessionThread.js";
 import {
   FakeSocket,
+  emitRound,
   interruptFinish,
   reasoningContent,
   reasoningEnd,
@@ -125,49 +126,58 @@ describe("会话屏运行时", () => {
     act(() => {
       socket?.open();
     });
-    await act(async () => {
-      socket?.emit({
-        type: "RUN_STARTED",
-        threadId: session.streamKey,
-        runId: "r2",
-        input: {
-          threadId: session.streamKey,
-          runId: "r2",
-          messages: [{ id: "msg_9", role: "user", content: "接着说" }],
-          tools: [],
-          context: [],
-        },
-      });
-      socket?.emit({
-        type: "TEXT_MESSAGE_START",
-        threadId: session.streamKey,
-        runId: "r2",
-        messageId: "msg_10",
-        role: "assistant",
-      });
-      socket?.emit({
-        type: "TEXT_MESSAGE_CONTENT",
-        threadId: session.streamKey,
-        runId: "r2",
-        messageId: "msg_10",
-        delta: "接着答",
-      });
-      socket?.emit({
-        type: "TEXT_MESSAGE_END",
-        threadId: session.streamKey,
-        runId: "r2",
-        messageId: "msg_10",
-      });
-      socket?.emit({
-        type: "RUN_FINISHED",
-        threadId: session.streamKey,
-        runId: "r2",
-        outcome: { type: "success" },
-      });
+    await emitRound(socket, {
+      runId: "r2",
+      messageId: "msg_10",
+      text: "接着答",
+      userText: "接着说",
+      outcome: { type: "success" },
     });
 
     expect(await screen.findByText("接着答")).toBeDefined();
     // 截断的一轮若被回放，客户端会拒掉线上这一轮（轮次未结束不得再来 RUN_STARTED）
     expect(screen.queryByRole("alert")).toBeNull();
+  });
+
+  it("线上来的一轮以待批收尾时，待批卡片当场出现", async () => {
+    vi.mocked(getSession).mockResolvedValue({ session, events: [] } as never);
+
+    renderSession(<SessionThread />);
+    const box = await screen.findByRole("textbox", { name: "消息" });
+    const socket = FakeSocket.instances[0];
+    act(() => {
+      socket?.open();
+    });
+    // 先发一条：本地追加的用户消息落进线程后，线上这轮的答复才排在它下面
+    await act(async () => {
+      const setter = Object.getOwnPropertyDescriptor(
+        window.HTMLTextAreaElement.prototype,
+        "value",
+      )?.set;
+      setter?.call(box, "接着说");
+      box.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    await act(async () => {
+      screen.getByRole("button", { name: "发送" }).click();
+      await new Promise((resolve) => setTimeout(resolve, 50));
+    });
+
+    await emitRound(socket, {
+      runId: "r3",
+      messageId: "msg_20",
+      text: "接着答",
+      userText: "接着说",
+      outcome: {
+        type: "interrupt",
+        interrupts: [{ id: "i2", reason: "permission_request", message: "要写文件吗" }],
+      },
+    });
+
+    expect(await screen.findByText("接着答")).toBeDefined();
+    expect(screen.getByText("要写文件吗")).toBeDefined();
+    // 待批未处置：输入框禁用，提示改口径
+    const composer = screen.getByRole("textbox", { name: "消息" });
+    expect((composer as HTMLTextAreaElement).disabled).toBe(true);
+    expect(composer.getAttribute("placeholder")).toBe("有待批事项待处置");
   });
 });
