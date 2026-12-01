@@ -30,6 +30,7 @@ function agent(overrides: Partial<AgentRosterSummary> = {}): AgentRosterSummary 
     totalTokens: 1200,
     openTasks: 1,
     lastRunAt: null,
+    mirrorEnabled: false,
     ...overrides,
   };
 }

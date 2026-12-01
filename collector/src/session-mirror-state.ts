@@ -17,6 +17,11 @@ export interface MirrorCursor {
   agentSessionId?: string | undefined;
   /** 上次上报时的历史条数；变化说明有新内容 */
   historyCount?: number | undefined;
+  /**
+   * 上次拉到的历史窗口内 user/assistant 条数（含未上报的头部）。
+   * 随上报带给控制台对账：缺头部就回 backfill，届时这些字段会被重置以触发全窗拉取。
+   */
+  windowCount?: number | undefined;
   /** 已上报的最后一个飞书机器人消息时间（epoch ms） */
   lastMessageAt?: number | undefined;
   /** 已上报的飞书机器人消息 id（最近若干条，防同一秒重复） */

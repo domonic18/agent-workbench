@@ -66,8 +66,8 @@ class FakeClient implements ConsoleClient {
     return { ok: true, config_status: "effective", acked: acks.map((a) => a.agent_id) };
   }
 
-  async postSessionMirror(): Promise<{ ok: boolean }> {
-    return { ok: true };
+  async postSessionMirror(): Promise<{ ok: boolean; sessions: number; backfill: string[] }> {
+    return { ok: true, sessions: 0, backfill: [] };
   }
 
   async pullSessionInjections(): Promise<SessionInjectionPullResponse> {

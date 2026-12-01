@@ -138,6 +138,12 @@ export interface SessionMirrorSession {
   entries: SessionMirrorEntry[];
   /** 本次新增的富媒体 */
   attachments: SessionMirrorAttachment[];
+  /**
+   * 历史窗口内的 user/assistant 条目总数（含未上报的头部）。
+   * 控制台拿它和自己已落的条目数对账，缺头部就回 backfill 要求重推全窗口；
+   * aw-node 还没量过窗口时省略。
+   */
+  history_count?: number | undefined;
 }
 
 /** POST /api/aw-node/session-mirror 请求体 */
@@ -145,6 +151,14 @@ export interface SessionMirrorRequestBody {
   /** cc-connect 项目名；控制台据此定位 Agent */
   agent_project: string;
   sessions: SessionMirrorSession[];
+}
+
+/** POST /api/aw-node/session-mirror 响应体 */
+export interface SessionMirrorResponse {
+  ok: boolean;
+  sessions: number;
+  /** 已有绑定但缺头部历史的会话键：aw-node 应重置这些会话的历史游标，下轮推全窗口 */
+  backfill: string[];
 }
 
 /** POST /api/aw-node/session-injection/pull 请求体：本机负责的 cc-connect 项目 */

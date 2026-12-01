@@ -228,9 +228,13 @@ export function createSessionMirrorCycle(deps: SessionMirrorCycleDeps): SessionM
       const historyChanged =
         cursor.historyCount !== active.historyCount ||
         cursor.lastEntryAt !== (active.lastMessage?.timestamp ?? "");
-      const detail = historyChanged
-        ? await cc.getSession(project, active.id, historyLimit)
-        : { agentSessionId: cursor.agentSessionId ?? "", history: [] };
+      // 游标是旧版落的（量过窗口之前）：补量一次窗口条数，控制台才有对账依据
+      const needsWindowCount =
+        cursor.lastEntry !== undefined && cursor.windowCount === undefined;
+      const detail =
+        historyChanged || needsWindowCount
+          ? await cc.getSession(project, active.id, historyLimit)
+          : { agentSessionId: cursor.agentSessionId ?? "", history: [] };
       const entries = diffEntries(detail.history, cursor);
       const { attachments, lastMessageAt, seen } = await collectAttachments(
         project,
@@ -238,18 +242,20 @@ export function createSessionMirrorCycle(deps: SessionMirrorCycleDeps): SessionM
         cursor,
       );
       const last = detail.history[detail.history.length - 1];
+      const windowCount =
+        detail.history.length > 0
+          ? detail.history.filter((item) => item.role === "user" || item.role === "assistant").length
+          : cursor.windowCount;
       cursors.cursors[sessionKey] = {
         ...(last === undefined
           ? { lastEntry: cursor.lastEntry, lastEntryAt: cursor.lastEntryAt }
           : { lastEntry: entryFingerprint(last), lastEntryAt: last.timestamp }),
         ...(detail.agentSessionId === "" ? {} : { agentSessionId: detail.agentSessionId }),
         historyCount: active.historyCount,
+        ...(windowCount === undefined ? {} : { windowCount }),
         ...(lastMessageAt === undefined ? {} : { lastMessageAt }),
         seenMessageIds: seen,
       };
-      if (entries.length === 0 && attachments.length === 0) {
-        continue;
-      }
       mirrored.push({
         session_key: sessionKey,
         session_id: active.id,
@@ -257,15 +263,32 @@ export function createSessionMirrorCycle(deps: SessionMirrorCycleDeps): SessionM
         chat_id: sessionKey.split(":")[1] ?? "",
         entries,
         attachments,
+        ...(windowCount === undefined ? {} : { history_count: windowCount }),
       });
     }
     if (mirrored.length > 0) {
-      await deps.client.postSessionMirror({ agent_project: project, sessions: mirrored });
+      const response = await deps.client.postSessionMirror({
+        agent_project: project,
+        sessions: mirrored,
+      });
+      // 控制台缺头部历史：只重置历史游标（附件游标保留，免得重新下载字节），
+      // 下轮历史被整窗重推，事件层按内容指纹去重
+      for (const key of response.backfill ?? []) {
+        const cursor = cursors.cursors[key];
+        if (cursor === undefined) {
+          continue;
+        }
+        cursors.cursors[key] = {
+          ...(cursor.lastMessageAt === undefined ? {} : { lastMessageAt: cursor.lastMessageAt }),
+          ...(cursor.seenMessageIds === undefined ? {} : { seenMessageIds: cursor.seenMessageIds }),
+        };
+      }
       logger.info("会话镜像已上报", {
         project,
         sessions: mirrored.length,
         entries: mirrored.reduce((sum, item) => sum + item.entries.length, 0),
         attachments: mirrored.reduce((sum, item) => sum + item.attachments.length, 0),
+        backfill: response.backfill?.length ?? 0,
       });
     }
     saveMirrorCursors(deps.stateDir, cursors);

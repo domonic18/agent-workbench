@@ -9,6 +9,11 @@ import type { SessionMirrorRequestBody } from "../../shared/aw-node-wire.js";
 import { findAgentByMachineProject } from "../../store/repositories/agent.js";
 import { findAgentConversation } from "../../store/repositories/agent-conversation.js";
 import {
+  countMirroredEntries,
+  listRecentRunStartedPayloads,
+} from "../../store/repositories/session-event.js";
+import {
+  findSessionConversation,
   touchSessionConversation,
   upsertSessionConversation,
 } from "../../store/repositories/session-conversation.js";
@@ -67,66 +72,115 @@ export class SessionMirrorService {
     this.assembler.beginInjectedTurn(streamKey, runId);
   }
 
-  /** 消费一次 aw-node 上报 */
+  /**
+   * 消费一次 aw-node 上报。
+   *
+   * 上报即使没有新内容也会带会话清单（含窗口条数）：首次见到就建绑定（会话
+   * 立即可见），再按条目数对账——控制台缺头部历史时回 backfill，aw-node 重置
+   * 游标后下轮推全窗口（事件层按内容指纹整批去重，重推幂等）。
+   */
   async ingest(request: {
     machineId: string;
     body: SessionMirrorRequestBody;
-  }): Promise<{ sessions: number }> {
+  }): Promise<{ sessions: number; backfill: string[] }> {
     let count = 0;
+    const backfill: string[] = [];
     for (const session of request.body.sessions) {
       const target = await this.resolveTarget(request.machineId, request.body.agent_project, session.session_key);
       if (target === undefined) {
         continue;
       }
-      await upsertSessionConversation(this.db, {
-        streamKey: session.session_key,
-        agentId: target.agentId,
-        platform: "feishu",
-        scope: target.scope,
-        userId: target.userId,
-        chatId: target.scope,
-        origin: "feishu",
-        ccProject: request.body.agent_project,
-        ccSessionId: session.session_id,
-        agentSessionId: session.agent_session_id,
-        now: this.now(),
-      });
-      for (const entry of session.entries) {
-        await this.assembler.acceptEntry({
+      const known = await findSessionConversation(this.db, session.session_key);
+      const hasContent = session.entries.length > 0 || session.attachments.length > 0;
+      // 纯清单上报只在首次建绑定;有内容时 upsert 还负责跟进 cc-connect 换会话后的身份字段
+      if (known === undefined || hasContent) {
+        await upsertSessionConversation(this.db, {
           streamKey: session.session_key,
           agentId: target.agentId,
-          fingerprint: entryFingerprint(session.session_key, entry),
-          entry,
+          platform: "feishu",
+          scope: target.scope,
+          userId: target.userId,
+          chatId: target.scope,
+          origin: "feishu",
+          ccProject: request.body.agent_project,
+          ccSessionId: session.session_id,
+          agentSessionId: session.agent_session_id,
+          now: this.now(),
         });
       }
-      for (const attachment of session.attachments) {
-        const size = this.store.save({
-          streamKey: session.session_key,
-          messageId: attachment.message_id,
-          bytes: attachment.data_base64,
-          mime: attachment.mime,
-          name: attachment.name,
-        });
-        await this.assembler.acceptAttachment({
-          streamKey: session.session_key,
-          agentId: target.agentId,
-          attachment: {
+      if (hasContent) {
+        for (const entry of session.entries) {
+          if (entry.role === "user" && (await this.isInjectedEcho(session.session_key, entry))) {
+            continue;
+          }
+          await this.assembler.acceptEntry({
+            streamKey: session.session_key,
+            agentId: target.agentId,
+            fingerprint: entryFingerprint(session.session_key, entry),
+            entry,
+          });
+        }
+        for (const attachment of session.attachments) {
+          const size = this.store.save({
+            streamKey: session.session_key,
             messageId: attachment.message_id,
-            createdAt: attachment.created_at,
-            content: {
-              kind: attachment.kind,
-              fileName: attachment.name,
-              mimeType: attachment.mime,
-              url: `/api/sessions/${encodeURIComponent(session.session_key)}/attachments/${encodeURIComponent(attachment.message_id)}`,
-              size: size ?? attachment.size,
+            bytes: attachment.data_base64,
+            mime: attachment.mime,
+            name: attachment.name,
+          });
+          await this.assembler.acceptAttachment({
+            streamKey: session.session_key,
+            agentId: target.agentId,
+            attachment: {
+              messageId: attachment.message_id,
+              createdAt: attachment.created_at,
+              content: {
+                kind: attachment.kind,
+                fileName: attachment.name,
+                mimeType: attachment.mime,
+                url: `/api/sessions/${encodeURIComponent(session.session_key)}/attachments/${encodeURIComponent(attachment.message_id)}`,
+                size: size ?? attachment.size,
+              },
             },
-          },
-        });
+          });
+        }
+        // 只有新内容才算「活跃」；纯清单上报不触达，免得会话清单排序被顶乱
+        await touchSessionConversation(this.db, session.session_key, this.now());
       }
-      await touchSessionConversation(this.db, session.session_key, this.now());
+      if (
+        session.history_count !== undefined &&
+        !(await this.hasFullWindow(session.session_key, session.history_count))
+      ) {
+        backfill.push(session.session_key);
+      }
       count += 1;
     }
-    return { sessions: count };
+    return { sessions: count, backfill };
+  }
+
+  /** 控制台已见的条目数够不够得上游窗口（少了就要求重推全窗口） */
+  private async hasFullWindow(streamKey: string, historyCount: number): Promise<boolean> {
+    const seen = await countMirroredEntries(this.db, streamKey);
+    return seen.mirrored + seen.injected >= historyCount;
+  }
+
+  /**
+   * 控制台注入的回显条目：startRun 已为它落过 RUN_STARTED（origin=web），
+   * 镜像再开一轮会让同一条提问在会话屏出现两次——按内容匹配跳过。
+   */
+  private async isInjectedEcho(
+    streamKey: string,
+    entry: { role: string; content: string },
+  ): Promise<boolean> {
+    const payloads = await listRecentRunStartedPayloads(this.db, streamKey, 500);
+    return payloads.some((payload) => {
+      const input = payload.input as
+        | { messages?: { role?: string; content?: string }[] }
+        | undefined;
+      const aw = (payload.metadata as { aw?: { origin?: string } } | undefined)?.aw;
+      const message = input?.messages?.[0];
+      return aw?.origin === "web" && message?.role === "user" && message.content === entry.content;
+    });
   }
 
   private async resolveTarget(

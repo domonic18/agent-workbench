@@ -29,6 +29,7 @@ const AGENT = {
   totalTokens: 0,
   openTasks: 0,
   lastRunAt: null,
+  mirrorEnabled: false,
 };
 
 const MACHINE: DiscoveryMachineView = {
@@ -72,6 +73,10 @@ function fakeFetch(
     if (path.includes("/api/agents")) {
       if (init?.method === "POST") {
         return json({ agent: AGENT, secret: "new-secret" });
+      }
+      if (init?.method === "PUT") {
+        expect(JSON.parse(String(init.body)).mirrorEnabled).toBe(true);
+        return json({ conversation: { mirrorEnabled: true } });
       }
       return json({ items: [AGENT], nextCursor: null });
     }
@@ -176,6 +181,25 @@ describe("协作接入页", () => {
     expect(dialog.textContent).toContain("第 4 步");
     expect(dialog.textContent).toContain("https://aw.example.com/mcp");
     expect(dialog.textContent).toContain("${AW_AGENT_SECRET}");
+  });
+
+  it("名册上的飞书镜像开关调 conversation 接口且只带 mirrorEnabled", async () => {
+    const fetcher = fakeFetch();
+    vi.stubGlobal("fetch", fetcher);
+    renderPage();
+
+    expect(await screen.findByText("外接机器人")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: /镜像已关/ }));
+
+    await waitFor(() => {
+      const call = fetcher.mock.calls.find(
+        ([input, init]) =>
+          String(input).includes("/agt_1/conversation") && init?.method === "PUT",
+      );
+      expect(call).toBeDefined();
+    });
+    // 开关开启后给出反馈
+    expect(await screen.findByText(/已开启 外接机器人 的飞书会话镜像/)).toBeTruthy();
   });
 
   it("执行机面板列出待登记项目，勾选后一键登记", async () => {

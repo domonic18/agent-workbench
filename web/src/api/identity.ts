@@ -38,6 +38,8 @@ export interface AgentRosterSummary extends AgentSummary {
   totalTokens: number;
   openTasks: number;
   lastRunAt: number | null;
+  /** 飞书会话镜像:开启后控制台旁路观察该 Agent 的 cc-connect 飞书会话 */
+  mirrorEnabled: boolean;
 }
 
 /** 删除影响的三组计数 */
@@ -223,6 +225,15 @@ export function updateAgent(
   return api.patch<{ agent: AgentSummary; replayed: boolean }>(
     `/api/agents/${encodeURIComponent(id)}`,
     input,
+    { idempotencyKey: newIdempotencyKey() },
+  );
+}
+
+/** 飞书会话镜像开关:PUT 是补丁语义,只动这一个字段 */
+export function setAgentMirror(id: string, mirrorEnabled: boolean): Promise<unknown> {
+  return api.put<unknown>(
+    `/api/agents/${encodeURIComponent(id)}/conversation`,
+    { mirrorEnabled },
     { idempotencyKey: newIdempotencyKey() },
   );
 }

@@ -1,7 +1,12 @@
-import { KeyRound, Ticket } from "lucide-react";
+import { KeyRound, Radio, Ticket } from "lucide-react";
+import { useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import { ApiError } from "../../api/client.js";
-import { issueAgentEnrollToken, type AgentRosterSummary } from "../../api/identity.js";
+import {
+  issueAgentEnrollToken,
+  setAgentMirror,
+  type AgentRosterSummary,
+} from "../../api/identity.js";
 import { AgentRegisterDialog } from "../identity/AgentRegisterDialog.js";
 import { AgentRotateDialog } from "../identity/AgentRotateDialog.js";
 import { RUNTIME_LABEL } from "../../shared/labels.js";
@@ -36,8 +41,31 @@ export function AgentRoster({ agents, onCredentials, onEnroll }: AgentRosterProp
   const [rotating, setRotating] = useState<AgentRosterSummary | null>(null);
   const [registering, setRegistering] = useState(false);
   const [issuing, setIssuing] = useState<string | null>(null);
+  const [mirroring, setMirroring] = useState<string | null>(null);
   const narrow = useMediaQuery(NARROW_QUERY);
   const toast = useToast();
+  const queryClient = useQueryClient();
+
+  async function toggleMirror(agent: AgentRosterSummary): Promise<void> {
+    setMirroring(agent.id);
+    try {
+      await setAgentMirror(agent.id, !agent.mirrorEnabled);
+      await queryClient.invalidateQueries({ queryKey: ["agents"] });
+      toast.push(
+        agent.mirrorEnabled
+          ? `已关闭 ${agent.displayName} 的飞书会话镜像`
+          : `已开启 ${agent.displayName} 的飞书会话镜像，会话由所在机器的 aw-node 上报`,
+        "positive",
+      );
+    } catch (error) {
+      toast.push(
+        error instanceof ApiError ? error.message : "镜像开关保存失败",
+        "danger",
+      );
+    } finally {
+      setMirroring(null);
+    }
+  }
 
   async function issueEnrollToken(agent: AgentRosterSummary): Promise<void> {
     setIssuing(agent.id);
@@ -59,6 +87,20 @@ export function AgentRoster({ agents, onCredentials, onEnroll }: AgentRosterProp
       setIssuing(null);
     }
   }
+
+  const mirrorButton = (agent: AgentRosterSummary) => (
+    <Button
+      size="sm"
+      variant={agent.mirrorEnabled ? "primary" : "secondary"}
+      className="max-md:flex-1"
+      icon={<Radio size={14} aria-hidden="true" />}
+      loading={mirroring === agent.id}
+      aria-pressed={agent.mirrorEnabled}
+      onClick={() => void toggleMirror(agent)}
+    >
+      {agent.mirrorEnabled ? "镜像已开" : "镜像已关"}
+    </Button>
+  );
 
   const enrollButton = (agent: AgentRosterSummary) => (
     <Button
@@ -93,6 +135,7 @@ export function AgentRoster({ agents, onCredentials, onEnroll }: AgentRosterProp
                   <code>{agent.id}</code>
                 </div>
                 <div className={rowActions}>
+                  {mirrorButton(agent)}
                   <Button
                     size="sm"
                     variant="secondary"
@@ -125,6 +168,11 @@ export function AgentRoster({ agents, onCredentials, onEnroll }: AgentRosterProp
                 ),
               },
               {
+                key: "mirror",
+                header: "飞书镜像",
+                render: (row) => mirrorButton(row),
+              },
+              {
                 key: "actions",
                 header: "操作",
                 render: (row) => (
@@ -148,6 +196,10 @@ export function AgentRoster({ agents, onCredentials, onEnroll }: AgentRosterProp
             empty={<p className={hint}>还没有登记 Agent。点「注册新 Agent」建一个。</p>}
           />
         )}
+        <p className={hint}>
+          飞书镜像：旁路观察该 Agent 在 cc-connect 飞书会话里的往来（群消息、答复、图片文件），
+          会话屏可见、不改动 cc-connect 任何配置；会话数据由该 Agent 所在机器的 aw-node 只读上报。
+        </p>
         <div className={rosterActions}>
           <Button variant="primary" className="max-md:w-full" onClick={() => setRegistering(true)}>
             注册新 Agent

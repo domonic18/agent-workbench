@@ -65,8 +65,8 @@ class FakeConsole implements ConsoleClient {
   async postRunEnd(): Promise<{ run_id: string | null }> {
     return { run_id: null };
   }
-  async postSessionMirror(): Promise<{ ok: boolean }> {
-    return { ok: true };
+  async postSessionMirror(): Promise<{ ok: boolean; sessions: number; backfill: string[] }> {
+    return { ok: true, sessions: 0, backfill: [] };
   }
   async pullSessionInjections(projects: string[]): Promise<{ items: SessionInjectionItem[] }> {
     this.pulledWith = projects;

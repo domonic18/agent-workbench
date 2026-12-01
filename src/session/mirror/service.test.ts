@@ -184,9 +184,131 @@ describe("会话镜像服务", () => {
         ],
       },
     });
-    expect(result).toEqual({ sessions: 0 });
+    expect(result).toEqual({ sessions: 0, backfill: [] });
     expect(await findSessionConversation(db, "feishu:oc_other:ou_me")).toBeUndefined();
     expect(await listSessionEvents(db, { streamKey: "feishu:oc_other:ou_me" })).toEqual([]);
+  });
+
+  it("纯清单上报也建绑定：会话立即可见，但不落帧不记活跃", async () => {
+    const result = await service.ingest({
+      machineId,
+      body: {
+        agent_project: PROJECT,
+        sessions: [
+          {
+            session_key: STREAM,
+            session_id: "cc-sess-1",
+            agent_session_id: "as-1",
+            chat_id: "oc_chat1",
+            entries: [],
+            attachments: [],
+          },
+        ],
+      },
+    });
+    expect(result).toEqual({ sessions: 1, backfill: [] });
+    expect(await findSessionConversation(db, STREAM)).toMatchObject({
+      streamKey: STREAM,
+      agentId: "ag-1",
+      ccSessionId: "cc-sess-1",
+    });
+    expect(await frames()).toEqual([]);
+    // 清单上报不触达：updated_at 保持建绑定时刻
+    advance(10_000);
+    await service.ingest({
+      machineId,
+      body: {
+        agent_project: PROJECT,
+        sessions: [
+          {
+            session_key: STREAM,
+            session_id: "cc-sess-1",
+            agent_session_id: "as-1",
+            chat_id: "oc_chat1",
+            entries: [],
+            attachments: [],
+          },
+        ],
+      },
+    });
+    const binding = await findSessionConversation(db, STREAM);
+    expect(binding?.updatedAt).toBe(1_000_000);
+  });
+
+  it("控制台缺头部历史时回 backfill；对齐后不再回", async () => {
+    // 窗口里有 2 条但只上报了 1 条（中途开启镜像的常态）：要求重推
+    const short = await service.ingest({
+      machineId,
+      body: {
+        agent_project: PROJECT,
+        sessions: [
+          {
+            session_key: STREAM,
+            session_id: "cc-sess-1",
+            agent_session_id: "as-1",
+            chat_id: "oc_chat1",
+            entries: [{ role: "assistant", content: "在的", timestamp: "2026-11-30T10:00:05+08:00" }],
+            attachments: [],
+            history_count: 2,
+          },
+        ],
+      },
+    });
+    expect(short.backfill).toEqual([STREAM]);
+    // 整窗重推后对齐：mirror:usr + mirror:txt 各一条
+    const healed = await service.ingest({
+      machineId,
+      body: {
+        agent_project: PROJECT,
+        sessions: [
+          {
+            session_key: STREAM,
+            session_id: "cc-sess-1",
+            agent_session_id: "as-1",
+            chat_id: "oc_chat1",
+            entries: [
+              { role: "user", content: "在吗", timestamp: "2026-11-30T10:00:00+08:00" },
+              { role: "assistant", content: "在的", timestamp: "2026-11-30T10:00:05+08:00" },
+            ],
+            attachments: [],
+            history_count: 2,
+          },
+        ],
+      },
+    });
+    expect(healed.backfill).toEqual([]);
+  });
+
+  it("控制台注入的回显条目不重开轮，且计入对账", async () => {
+    await bus.startRun({
+      streamKey: STREAM,
+      origin: "web",
+      agentId: "ag-1",
+      message: "在吗",
+      actor: "admin",
+    });
+    const before = await frames();
+    const result = await service.ingest({
+      machineId,
+      body: {
+        agent_project: PROJECT,
+        sessions: [
+          {
+            session_key: STREAM,
+            session_id: "cc-sess-1",
+            agent_session_id: "as-1",
+            chat_id: "oc_chat1",
+            entries: [{ role: "user", content: "在吗", timestamp: "2026-11-30T10:00:00+08:00" }],
+            attachments: [],
+            history_count: 1,
+          },
+        ],
+      },
+    });
+    // 回显被跳过：不再落第二轮的 RUN_STARTED
+    expect(await frames()).toEqual(before);
+    // 注入轮计入对账：不要求重推
+    expect(result.backfill).toEqual([]);
   });
 
   it("附件字节落盘带元信息，正文到达后补进那一轮", async () => {

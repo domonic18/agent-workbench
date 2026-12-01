@@ -42,6 +42,7 @@ function agent(id: string, displayName: string): AgentRosterSummary {
     totalTokens: 0,
     openTasks: 0,
     lastRunAt: null,
+    mirrorEnabled: false,
   };
 }
 

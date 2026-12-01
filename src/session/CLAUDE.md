@@ -126,6 +126,14 @@
   `markTruncated` 收口（cc-connect 会话忙时 webhook 静默丢弃，这就是「无答复」）。
 - **去重键 = 内容指纹**：文本按 `mirror:<流>:<角色>:<内容>:<时间戳>` 哈希、
   附件按 `mirror:att:<messageId>`——aw-node 丢游标全量重推也不会重复。
+- **清单上报与对账回填**：aw-node 每轮对每个会话都上报（无增量也报清单，
+  带 `history_count` = 上游窗口内 user/assistant 条数），首次见到即建绑定；
+  控制台对账口径 = 无 `#` 后缀的 mirror 头键数 + 注入轮数（`countMirroredEntries`），
+  缺头部 → 应答 `backfill` → aw-node 只重置历史游标（附件游标保留）→
+  下轮整窗重推。**纯清单上报不触达 `updated_at`**（免得清单排序被顶乱）。
+- **注入回显要跳过**：回填整窗重推会带回报了的历史里那条注入 user 条目，
+  装配前按「同内容 + `origin='web'` 的 RUN_STARTED」跳过——不跳会重开一轮
+  （同一提问出现两次）且对账永远短一笔（回填循环不断）。
 - **控制台不碰飞书凭据**：飞书 app 凭据只在 aw-node 本机使用（读本机 cc-connect 配置），
   永不上报；控制台只收 aw-node 推来的增量。
 - **富媒体字节**：aw-node 下载飞书资源（≤8MB）随上报带 base64，控制台落盘

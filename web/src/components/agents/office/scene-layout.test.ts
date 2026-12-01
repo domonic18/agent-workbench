@@ -24,6 +24,7 @@ function agent(id: string, name: string, machineId: string | null): AgentRosterS
     totalTokens: 0,
     openTasks: 0,
     lastRunAt: null,
+    mirrorEnabled: false,
   };
 }
 
