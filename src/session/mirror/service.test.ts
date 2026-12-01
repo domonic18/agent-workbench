@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { createIdentityService } from "../../domain/identity/service.js";
 import type { SessionMirrorRequestBody } from "../../shared/aw-node-wire.js";
 import { openDatabase, type Db } from "../../store/database.js";
+import { upsertAgentConversation } from "../../store/repositories/agent-conversation.js";
 import { findSessionConversation } from "../../store/repositories/session-conversation.js";
 import { listSessionEvents } from "../../store/repositories/session-event.js";
 import { SessionBus } from "../bus/service.js";
@@ -39,6 +40,15 @@ describe("会话镜像服务", () => {
       machineId,
       PROJECT,
     );
+    // 旁路观察按 Agent 开关生效：夹具默认开启镜像
+    await upsertAgentConversation(db, {
+      agentId: "ag-1",
+      mode: "classic",
+      ccProject: PROJECT,
+      ccPlatformName: "feishu",
+      mirrorEnabled: true,
+      enabledAt: 0,
+    });
     attachmentsDir = mkdtempSync(join(tmpdir(), "aw-mirror-att-"));
     bus = new SessionBus({ db, now: () => now });
     service = new SessionMirrorService({
@@ -116,8 +126,7 @@ describe("会话镜像服务", () => {
     expect((await frames()).length).toBe(before);
   });
 
-  it("未知项目或非飞书会话键的会话跳过，不落绑定", async () => {
-    await service.ingest({
+  it("未知项目或非飞书会话键的会话跳过，不落绑定", async () => {    await service.ingest({
       machineId,
       body: {
         agent_project: "not-registered",
@@ -151,6 +160,33 @@ describe("会话镜像服务", () => {
     });
     expect(await findSessionConversation(db, STREAM)).toBeUndefined();
     expect(await listSessionEvents(db, { streamKey: STREAM })).toEqual([]);
+  });
+
+  it("未开镜像的 Agent 上报跳过：aw-node 推全部项目，控制台只收开了开关的", async () => {
+    await db.run(
+      `INSERT INTO agent (id, machine_id, runtime, project, display_name, secret_hash, status, allowed_targets_json, created_at, updated_at, bootstrap_status)
+       VALUES ('ag-2', ?, 'claude_code', 'other-proj', '经典Agent', 'hash', 'active', '[]', 0, 0, 'registered')`,
+      machineId,
+    );
+    const result = await service.ingest({
+      machineId,
+      body: {
+        agent_project: "other-proj",
+        sessions: [
+          {
+            session_key: "feishu:oc_other:ou_me",
+            session_id: "cc-sess-9",
+            agent_session_id: "as-9",
+            chat_id: "oc_other",
+            entries: [{ role: "user", content: "在吗", timestamp: "2026-11-30T10:00:00+08:00" }],
+            attachments: [],
+          },
+        ],
+      },
+    });
+    expect(result).toEqual({ sessions: 0 });
+    expect(await findSessionConversation(db, "feishu:oc_other:ou_me")).toBeUndefined();
+    expect(await listSessionEvents(db, { streamKey: "feishu:oc_other:ou_me" })).toEqual([]);
   });
 
   it("附件字节落盘带元信息，正文到达后补进那一轮", async () => {
