@@ -4,11 +4,10 @@ import { SessionBus } from "../bus/service.js";
 import type { CwipEvent } from "../cwip/events.js";
 import { openDatabase, type Db } from "../../store/database.js";
 import { upsertAgentConversation } from "../../store/repositories/agent-conversation.js";
+import { listPendingSessionInjections } from "../../store/repositories/session-injection.js";
 import { upsertSessionConversation } from "../../store/repositories/session-conversation.js";
-import {
-  createSessionInputService,
-  type SessionUpstream,
-} from "./service.js";
+import type { SessionInputMirror, SessionUpstream } from "./contracts.js";
+import { createSessionInputService } from "./service.js";
 
 interface InjectedMessage {
   agentId: string;
@@ -277,5 +276,138 @@ describe("会话输入路径", () => {
       });
       expect(upstream.actions.at(-1)?.action).toBe(action);
     }
+  });
+});
+
+class FakeMirror implements SessionInputMirror {
+  begun: Array<{ streamKey: string; runId: string }> = [];
+
+  beginInjectedTurn(streamKey: string, runId: string): void {
+    this.begun.push({ streamKey, runId });
+  }
+}
+
+const MIRROR_STREAM = "feishu:oc_9:ou_9";
+
+describe("会话输入路径（镜像形态）", () => {
+  let db: Db;
+  let bus: SessionBus;
+  let upstream: FakeUpstream;
+  let mirror: FakeMirror;
+  let service: ReturnType<typeof createSessionInputService>;
+
+  beforeEach(async () => {
+    db = await openDatabase();
+    // 镜像形态看机器心跳:Agent 挂在机器 m1 上,心跳新鲜
+    await db.run(
+      `INSERT INTO machine (id, hostname, os, collector_version, collector_secret_hash, status, created_at, last_seen_at)
+       VALUES ('m1', 'h', 'darwin', '1', 'h', 'active', 0, 100)`,
+    );
+    await db.run(
+      `INSERT INTO agent (id, machine_id, runtime, project, display_name, secret_hash, status, allowed_targets_json, created_at, updated_at, bootstrap_status)
+       VALUES ('agt_m', 'm1', 'claude_code', 'invest', '镜像Agent', 'hash', 'active', '[]', 0, 0, 'registered')`,
+    );
+    await upsertAgentConversation(db, {
+      agentId: "agt_m",
+      mode: "classic",
+      ccProject: "invest",
+      ccPlatformName: "feishu",
+      mirrorEnabled: true,
+      enabledAt: 1,
+    });
+    await upsertSessionConversation(db, {
+      streamKey: MIRROR_STREAM,
+      agentId: "agt_m",
+      platform: "feishu",
+      scope: "oc_9",
+      userId: "ou_9",
+      chatId: "oc_9",
+      origin: "feishu",
+      ccProject: "invest",
+      now: 1,
+    });
+    bus = new SessionBus({ db });
+    upstream = new FakeUpstream();
+    mirror = new FakeMirror();
+    service = createSessionInputService({ db, bus, upstream, mirror, now: () => 100 });
+  });
+
+  afterEach(async () => {
+    await db.close();
+  });
+
+  it("镜像形态发消息:开轮 + 登记注入轮 + 落注入队列,不走 CWIP", async () => {
+    const result = await service.submitMessage({
+      streamKey: MIRROR_STREAM,
+      content: "控制台问一句",
+      origin: "web",
+    });
+    expect(result.ok).toBe(true);
+    // 注入轮登记用真实轮次 id,且在开轮之后
+    expect(mirror.begun).toEqual([
+      { streamKey: MIRROR_STREAM, runId: result.ok === true ? result.runId : "" },
+    ]);
+    const pending = await listPendingSessionInjections(db, { projects: ["invest"] });
+    expect(pending).toHaveLength(1);
+    expect(pending[0]).toMatchObject({
+      streamKey: MIRROR_STREAM,
+      agentId: "agt_m",
+      runId: result.ok === true ? result.runId : "",
+      content: "控制台问一句",
+      ccProject: "invest",
+      ccSessionKey: MIRROR_STREAM,
+      status: "pending",
+    });
+    // 控制台不直连 CWIP 网关
+    expect(upstream.injected).toHaveLength(0);
+    const rows = await bus.replay(MIRROR_STREAM);
+    expect(rows.some((row) => row.type === "RUN_STARTED")).toBe(true);
+  });
+
+  it("机器心跳过期按离线拒发,轮次不开", async () => {
+    await db.run("UPDATE machine SET last_seen_at = ? WHERE id = 'm1'", 100 - 6 * 60 * 1000);
+    const result = await service.submitMessage({
+      streamKey: MIRROR_STREAM,
+      content: "在吗",
+      origin: "web",
+    });
+    expect(result.ok === false && result.code).toBe("AGENT_OFFLINE");
+    expect(mirror.begun).toHaveLength(0);
+    expect(await listPendingSessionInjections(db, { projects: ["invest"] })).toEqual([]);
+    expect(await bus.replay(MIRROR_STREAM)).toEqual([]);
+  });
+
+  it("镜像形态控制台不新建会话", async () => {
+    const result = await service.createWebSession("agt_m");
+    expect(result.ok === false && result.code).toBe("NOT_MANAGED");
+  });
+
+  it("镜像会话没有待批:处置直接返回已处理", async () => {
+    const result = await service.submitDecision({
+      streamKey: MIRROR_STREAM,
+      interruptId: "perm_x",
+      decision: "allow",
+      origin: "web",
+    });
+    expect(result.ok).toBe(true);
+    expect(result.ok === true && result.alreadyHandled).toBe(true);
+    expect(upstream.actions).toHaveLength(0);
+  });
+
+  it("镜像链路未装配:开轮后按截断收口,不补终态", async () => {
+    const bare = createSessionInputService({ db, bus, upstream, now: () => 100 });
+    const result = await bare.submitMessage({
+      streamKey: MIRROR_STREAM,
+      content: "在吗",
+      origin: "web",
+    });
+    expect(result.ok === false && result.code).toBe("UPSTREAM_REJECTED");
+    expect(mirror.begun).toHaveLength(0);
+    const rows = await bus.replay(MIRROR_STREAM);
+    expect(rows.some((row) => row.type === "RUN_FINISHED")).toBe(false);
+    const started = rows.find((row) => row.type === "RUN_STARTED");
+    const runId = (started!.payload as { input?: { runId?: string } }).input?.runId;
+    expect(await bare.agentConnected("agt_m")).toBe(true);
+    expect(bus.runStatus(MIRROR_STREAM, runId!)).toBe("truncated");
   });
 });

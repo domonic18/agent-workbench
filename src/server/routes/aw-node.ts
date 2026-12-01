@@ -5,11 +5,11 @@ import { saveDiscoveryReport } from "../../domain/bootstrap/discovery.js";
 import { enrollMachine } from "../../domain/bootstrap/enroll.js";
 import { BootstrapError } from "../../domain/bootstrap/errors.js";
 import { consumeOneTimeToken } from "../../domain/bootstrap/one-time-token.js";
+import { touchHeartbeat } from "../../domain/bootstrap/heartbeat.js";
 import { IdentityError } from "../../domain/identity/errors.js";
 import { createIdentityService, type IdentityService } from "../../domain/identity/service.js";
 import { createRunService, type RunService } from "../../domain/run/service.js";
 import type { Db } from "../../store/database.js";
-import { touchHeartbeat } from "../../domain/bootstrap/heartbeat.js";
 import type { MachineRecord } from "../../store/repositories/machine.js";
 import { requireMachineAuth } from "../middleware/machine-auth.js";
 import { requireIdempotencyKey } from "../middleware/session.js";
@@ -200,8 +200,7 @@ export function registerAwNodeRoutes(app: FastifyInstance, options: AwNodeRoutes
   });
 
   // 不加幂等重放:ACK 前每次请求都轮换并返回最新密钥,轮换本身就是恢复手段(01 §4)
-  app.post("/api/aw-node/config", { preHandler: [requireMachineAuth(db)] }, async (request, reply) => {
-    const machine = request.machine as MachineRecord;
+  app.post("/api/aw-node/config", { preHandler: [requireMachineAuth(db)] }, async (request, reply) => {    const machine = request.machine as MachineRecord;
     try {
       return await pullMachineConfig({ db, now }, { machineId: machine.id });
     } catch (error) {

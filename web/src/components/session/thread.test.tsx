@@ -206,4 +206,69 @@ describe("会话屏对话面", () => {
     // 助手答复挂在用户消息下面：用户消息在前
     expect(asked.compareDocumentPosition(replied) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   });
+
+  it("镜像会话提示待批在飞书，附件落成图片与文件卡片", async () => {
+    const mirrorSession = { ...session, streamKey: "feishu:oc_x:ou_y", origin: "feishu" as const };
+    vi.mocked(getSession).mockResolvedValue({
+      session: mirrorSession,
+      events: rows([
+        {
+          type: "RUN_STARTED",
+          threadId: mirrorSession.streamKey,
+          runId: "r1",
+          input: {
+            threadId: mirrorSession.streamKey,
+            runId: "r1",
+            messages: [{ id: "u1", role: "user", content: "发图看看" }],
+            tools: [],
+            context: [],
+          },
+        },
+        { type: "TEXT_MESSAGE_START", messageId: "m1", role: "assistant" },
+        { type: "TEXT_MESSAGE_CONTENT", messageId: "m1", delta: "收到" },
+        { type: "TEXT_MESSAGE_END", messageId: "m1" },
+        {
+          type: "ACTIVITY_SNAPSHOT",
+          messageId: "att_1",
+          activityType: "attachment",
+          content: {
+            kind: "image",
+            fileName: "shot.png",
+            mimeType: "image/png",
+            url: "/api/sessions/x/attachments/om_1",
+            size: 123,
+          },
+        },
+        {
+          type: "ACTIVITY_SNAPSHOT",
+          messageId: "att_2",
+          activityType: "attachment",
+          content: {
+            kind: "file",
+            fileName: "report.pdf",
+            mimeType: "application/pdf",
+            url: "/api/sessions/x/attachments/om_2",
+            size: 2048,
+          },
+        },
+        {
+          type: "RUN_FINISHED",
+          threadId: mirrorSession.streamKey,
+          runId: "r1",
+          outcome: { type: "success" },
+        },
+      ]),
+    } as never);
+
+    renderSession(<SessionThread />);
+
+    expect(await screen.findByText("收到")).toBeDefined();
+    // 镜像态：状态行与提示都指向飞书
+    expect(screen.getByText("镜像会话")).toBeDefined();
+    expect(screen.getByText(/待批请在飞书里处理/)).toBeDefined();
+    // 附件：图片可渲染，文件是可下载卡片
+    expect(screen.getByRole("img", { name: "shot.png" })).toBeDefined();
+    expect(screen.getByText("report.pdf")).toBeDefined();
+    expect(screen.getByText("2.0 KB")).toBeDefined();
+  });
 });

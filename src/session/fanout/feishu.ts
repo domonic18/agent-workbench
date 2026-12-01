@@ -13,6 +13,7 @@
  */
 import { enqueuePush } from "../../reliability/outbox.js";
 import type { Db } from "../../store/database.js";
+import { findAgentConversation } from "../../store/repositories/agent-conversation.js";
 import { findSessionConversation } from "../../store/repositories/session-conversation.js";
 import type { SessionEventRow } from "../../store/repositories/session-event.js";
 import type { SessionBus } from "../bus/service.js";
@@ -113,6 +114,12 @@ export function createFeishuFanout(options: FeishuFanoutOptions): FeishuFanout {
   ): Promise<void> {
     const binding = await findSessionConversation(options.db, streamKey);
     if (binding === undefined || binding.chatId === null) {
+      return;
+    }
+    // 镜像形态不扇出：控制台看到的飞书内容本来就是 cc-connect 自己发进群里的，
+    // 再投一遍等于把 Agent 的答复复读给全群
+    const conversation = await findAgentConversation(options.db, binding.agentId);
+    if (conversation?.mirrorEnabled === true) {
       return;
     }
     await enqueuePush(options.db, {

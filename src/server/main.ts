@@ -119,6 +119,10 @@ const app = buildApp({
   installScriptPath: fileURLToPath(new URL("../../scripts/install-aw-node.sh", import.meta.url)),
   // 执行面产物镜像:宿主机 workspace/artifacts(容器内同路径),缺失时只影响取件口
   artifactDir: fileURLToPath(new URL("../../workspace/artifacts", import.meta.url)),
+  // 镜像附件落盘:非托管的飞书会话镜像(arch/08 镜像节);容器内同路径随卷持久化
+  sessionAttachmentDir:
+    process.env.SESSION_ATTACHMENT_DIR ??
+    fileURLToPath(new URL("../../workspace/session-attachments", import.meta.url)),
   webRoot: fileURLToPath(new URL("../../dist/web", import.meta.url)),
   ...(effectivePublicUrl === undefined ? {} : { publicUrl: effectivePublicUrl }),
   ...(effectiveFeishu === undefined ? {} : { feishu: effectiveFeishu }),

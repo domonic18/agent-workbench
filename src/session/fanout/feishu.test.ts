@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { SessionBus } from "../bus/service.js";
 import type { CwipEvent } from "../cwip/events.js";
 import { openDatabase, type Db } from "../../store/database.js";
+import { upsertAgentConversation } from "../../store/repositories/agent-conversation.js";
 import { upsertSessionConversation } from "../../store/repositories/session-conversation.js";
 import { createFeishuFanout } from "./feishu.js";
 
@@ -244,6 +245,24 @@ describe("扇出到飞书", () => {
     await bus.ingest(previewStarted("处理中…"));
     const row = await waitOutbox(0);
     expect(row).toHaveLength(0);
+    fanout.stop();
+  });
+
+  it("镜像会话不扇出:控制台看到的飞书内容本来就是群里发的,再投一遍等于复读", async () => {
+    await upsertAgentConversation(db, {
+      agentId: "agt_a",
+      mode: "classic",
+      ccProject: "proj",
+      ccPlatformName: "console",
+      mirrorEnabled: true,
+      enabledAt: 1,
+    });
+    const fanout = createFeishuFanout({ db, bus });
+    fanout.start();
+    // 即便原帧是 reply(形态上与经典答复一致),镜像会话也不投
+    await bus.ingest(replyEvent("镜像回来的答复"));
+    const rows = await waitOutbox(0);
+    expect(rows).toHaveLength(0);
     fanout.stop();
   });
 });

@@ -7,8 +7,9 @@
  */
 import type { FastifyInstance } from "fastify";
 import { z } from "zod";
+import type { AttachmentStore } from "../../session/mirror/attachments.js";
 import type { SessionBus } from "../../session/bus/service.js";
-import type { SessionInputService } from "../../session/input/service.js";
+import type { SessionInputService } from "../../session/input/contracts.js";
 import { CONSOLE_ADMIN } from "../../shared/constants.js";
 import type { Db } from "../../store/database.js";
 import {
@@ -31,6 +32,8 @@ export interface SessionRoutesOptions {
   db: Db;
   bus: SessionBus;
   input: SessionInputService;
+  /** 镜像附件落盘;注入才注册附件取回路由 */
+  attachments?: AttachmentStore;
   now?: () => number;
 }
 
@@ -61,16 +64,18 @@ export function registerSessionRoutes(app: FastifyInstance, options: SessionRout
     });
     const pending = await bus.pendingInterruptCounts(rows.map((row) => row.streamKey));
     return {
-      items: rows.map((row) => ({
-        streamKey: row.streamKey,
-        agentId: row.agentId,
-        origin: row.origin,
-        chatId: row.chatId,
-        updatedAt: row.updatedAt,
-        running: bus.latestRunStatus(row.streamKey) === "running",
-        pendingInterrupts: pending.get(row.streamKey) ?? 0,
-        connected: input.agentConnected(row.agentId),
-      })),
+      items: await Promise.all(
+        rows.map(async (row) => ({
+          streamKey: row.streamKey,
+          agentId: row.agentId,
+          origin: row.origin,
+          chatId: row.chatId,
+          updatedAt: row.updatedAt,
+          running: bus.latestRunStatus(row.streamKey) === "running",
+          pendingInterrupts: pending.get(row.streamKey) ?? 0,
+          connected: await input.agentConnected(row.agentId),
+        })),
+      ),
     };
   });
 
@@ -173,4 +178,31 @@ export function registerSessionRoutes(app: FastifyInstance, options: SessionRout
     const { key } = request.params as { key: string };
     return { items: await bus.pendingInterrupts(key) };
   });
+
+  /**
+   * 镜像附件取回（arch/08 镜像节）：字节已由 aw-node 推来落盘，这里代理给前端。
+   * 登录态 + 会话绑定双校验；MIME 用落盘时记录的原值，图片才能内联渲染。
+   */
+  if (options.attachments !== undefined) {
+    const attachments = options.attachments;
+    app.get(
+      "/api/sessions/:key/attachments/:id",
+      { preHandler: session },
+      async (request, reply) => {
+        const { key, id } = request.params as { key: string; id: string };
+        const binding = await findSessionConversation(db, key);
+        if (binding === undefined) {
+          return reply.code(404).send({ error: { code: "NOT_FOUND", message: "会话不存在" } });
+        }
+        const file = attachments.read(key, id);
+        if (file === undefined) {
+          return reply.code(404).send({ error: { code: "NOT_FOUND", message: "附件不存在" } });
+        }
+        return reply
+          .header("content-type", file.mime ?? "application/octet-stream")
+          .header("cache-control", "private, max-age=3600")
+          .send(file.bytes);
+      },
+    );
+  }
 }

@@ -90,6 +90,7 @@ describe("runMigrations", () => {
       { version: 23, name: "system_config" },
       { version: 24, name: "session_event" },
       { version: 25, name: "agent_conversation" },
+      { version: 26, name: "session_mirror" },
     ]);
     await db.close();
   });

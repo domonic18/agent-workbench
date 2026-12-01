@@ -1,36 +1,15 @@
+import { createFeishuTokenProvider, type FetchLike } from "./feishu-token.js";
+
+export type { FetchLike };
+
 export interface FeishuBotIdentity {
   name: string;
   openId: string;
 }
 
-export type FetchLike = typeof fetch;
-
-const TOKEN_URL = "https://open.feishu.cn/open-apis/auth/v3/tenant_access_token/internal";
 const BOT_INFO_URL = "https://open.feishu.cn/open-apis/bot/v3/info";
 
-/** 用应用凭据换租户 token;失败返回 undefined,由调用方下轮重试 */
-async function fetchTenantToken(
-  appId: string,
-  appSecret: string,
-  fetchImpl: FetchLike,
-  timeoutMs: number,
-): Promise<string | undefined> {
-  try {
-    const response = await fetchImpl(TOKEN_URL, {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({ app_id: appId, app_secret: appSecret }),
-      signal: AbortSignal.timeout(timeoutMs),
-    });
-    const json = (await response.json()) as { tenant_access_token?: unknown };
-    const token = json.tenant_access_token;
-    return typeof token === "string" && token !== "" ? token : undefined;
-  } catch {
-    return undefined;
-  }
-}
-
-/** 凭租户 token 取 bot 名与 open_id;失败返回 undefined */
+/** 凭租户 token 取 bot 名与 open_id；失败返回 undefined */
 async function fetchBotInfo(
   token: string,
   fetchImpl: FetchLike,
@@ -66,7 +45,8 @@ export async function fetchFeishuBotIdentity(
   fetchImpl: FetchLike = fetch,
   timeoutMs = 10_000,
 ): Promise<FeishuBotIdentity | undefined> {
-  const token = await fetchTenantToken(appId, appSecret, fetchImpl, timeoutMs);
+  const provider = createFeishuTokenProvider({ fetchImpl, timeoutMs });
+  const token = await provider.token(appId, appSecret);
   if (token === undefined) {
     return undefined;
   }
@@ -99,20 +79,11 @@ export function createCachedFeishuBotResolver(
   const fetchImpl = options.fetchImpl ?? fetch;
   const timeoutMs = options.timeoutMs ?? 10_000;
   const now = options.now ?? Date.now;
-  const tokenCache = new Map<string, { token: string; expiresAt: number }>();
+  const tokens = createFeishuTokenProvider({ fetchImpl, timeoutMs, now, ttlMs: tokenTtlMs });
   const identityCache = new Map<string, { identity: FeishuBotIdentity; expiresAt: number }>();
 
   async function tokenFor(appId: string, appSecret: string): Promise<string | undefined> {
-    const cached = tokenCache.get(appId);
-    if (cached !== undefined && cached.expiresAt > now()) {
-      return cached.token;
-    }
-    const token = await fetchTenantToken(appId, appSecret, fetchImpl, timeoutMs);
-    if (token === undefined) {
-      return undefined;
-    }
-    tokenCache.set(appId, { token, expiresAt: now() + tokenTtlMs });
-    return token;
+    return tokens.token(appId, appSecret);
   }
 
   return {

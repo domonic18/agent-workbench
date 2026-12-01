@@ -8,7 +8,7 @@
  * - 过程行由 `ReasoningGroup` 折叠：渲染器只给起止下标，行数由此得出。
  */
 import { useState, type FormEvent, type KeyboardEvent } from "react";
-import { ChevronDown, ChevronRight } from "lucide-react";
+import { ChevronDown, ChevronRight, FileDown } from "lucide-react";
 import {
   MessagePrimitive,
   ThreadPrimitive,
@@ -16,6 +16,7 @@ import {
   type ReasoningGroupProps,
 } from "@assistant-ui/react";
 import type { SessionDecision } from "../../api/sessions.js";
+import { formatBytes } from "../../shared/format.js";
 import { Badge } from "../ui/Badge.js";
 import { Button } from "../ui/Button.js";
 import { EmptyState } from "../ui/EmptyState.js";
@@ -24,12 +25,19 @@ import { useSession } from "./runtime.js";
 import type { ConnectionState } from "./transport.js";
 
 export function SessionThread() {
-  const { running, connection, interrupts, send, decide, error, clearError } = useSession();
+  const { session, running, connection, interrupts, send, decide, error, clearError } =
+    useSession();
   const awaiting = interrupts.length > 0;
+  const mirror = session.origin === "feishu";
 
   return (
     <div className="flex min-h-0 flex-1 flex-col gap-3">
-      <SessionStatusBar connection={connection} running={running} awaiting={awaiting} />
+      <SessionStatusBar connection={connection} running={running} awaiting={awaiting} mirror={mirror} />
+      {mirror ? (
+        <p className="m-0 text-xs text-muted" role="note">
+          这是飞书会话的镜像：两边内容同源；权限待批请在飞书里处理。
+        </p>
+      ) : null}
       <SessionMessages />
       {awaiting ? (
         <SessionInterruptCard interrupts={interrupts} onDecide={decide} />
@@ -60,10 +68,12 @@ function SessionStatusBar({
   connection,
   running,
   awaiting,
+  mirror,
 }: {
   connection: ConnectionState;
   running: boolean;
   awaiting: boolean;
+  mirror: boolean;
 }) {
   return (
     <div className="flex flex-wrap items-center gap-2" role="status" aria-label="会话状态">
@@ -74,6 +84,7 @@ function SessionStatusBar({
       ) : (
         <Badge tone="danger" text="连接中断" />
       )}
+      {mirror ? <Badge tone="info" text="镜像会话" /> : null}
       {awaiting ? <Badge tone="warning" text="待批" /> : null}
       {running ? <Badge tone="info" text="运行中" /> : null}
       {connection === "connected" && !awaiting && !running ? (
@@ -159,6 +170,44 @@ const ActivityButtons: DataMessagePartComponent = ({ data }) => {
   );
 };
 
+/** 镜像附件：图片直接渲染，文件/音频落成下载卡片 */
+const ActivityAttachment: DataMessagePartComponent = ({ data }) => {
+  if (typeof data !== "object" || data === null) {
+    return null;
+  }
+  const item = data as { kind?: unknown; fileName?: unknown; url?: unknown; size?: unknown };
+  if (typeof item.url !== "string" || item.url === "") {
+    return null;
+  }
+  const name = typeof item.fileName === "string" && item.fileName !== "" ? item.fileName : "附件";
+  if (item.kind === "image") {
+    return (
+      <a href={item.url} target="_blank" rel="noreferrer" className="my-1 block">
+        <img
+          src={item.url}
+          alt={name}
+          className="max-h-64 rounded-md border border-border"
+          loading="lazy"
+        />
+      </a>
+    );
+  }
+  return (
+    <a
+      href={item.url}
+      target="_blank"
+      rel="noreferrer"
+      className="my-1 flex items-center gap-2 rounded-md border border-border px-3 py-2 text-xs text-foreground no-underline hover:bg-surface-2"
+    >
+      <FileDown size={14} aria-hidden="true" />
+      <span className="flex-1 truncate">{name}</span>
+      {typeof item.size === "number" ? (
+        <span className="text-muted">{formatBytes(item.size)}</span>
+      ) : null}
+    </a>
+  );
+};
+
 const partComponents = {
   Text: ({ text }: { text: string }) => <span>{text}</span>,
   Reasoning: ({ text }: { text: string }) => (
@@ -168,6 +217,7 @@ const partComponents = {
   data: {
     by_name: {
       "agui-activity/buttons": ActivityButtons,
+      "agui-activity/attachment": ActivityAttachment,
     },
     Fallback: () => null,
   },

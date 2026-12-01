@@ -13,7 +13,10 @@ import { acquireLock, LockHeldError } from "./lock.js";
 import { createLogger } from "./log.js";
 import { Spool } from "./spool.js";
 import { emptyState } from "./state.js";
-import type { PullConfigResponse } from "../../src/shared/aw-node-wire.js";
+import type {
+  PullConfigResponse,
+  SessionInjectionPullResponse,
+} from "../../src/shared/aw-node-wire.js";
 
 const UUID = "11111111-2222-3333-4444-555555555555";
 const AT = "2026-10-29T06:20:06.481Z";
@@ -62,6 +65,18 @@ class FakeClient implements ConsoleClient {
     this.acks.push(acks);
     return { ok: true, config_status: "effective", acked: acks.map((a) => a.agent_id) };
   }
+
+  async postSessionMirror(): Promise<{ ok: boolean }> {
+    return { ok: true };
+  }
+
+  async pullSessionInjections(): Promise<SessionInjectionPullResponse> {
+    return { items: [] };
+  }
+
+  async ackSessionInjection(): Promise<{ ok: boolean }> {
+    return { ok: true };
+  }
 }
 
 function configOf(stateDir: string, claudeDir: string, ccConnectDir: string): CollectorConfig {
@@ -83,6 +98,7 @@ function configOf(stateDir: string, claudeDir: string, ccConnectDir: string): Co
     discoveryMs: 300_000,
     configSyncMs: 60_000,
     dispatchMs: 0,
+    mirrorMs: 0,
     sessionTimeoutMs: 30 * 60_000,
     dispatchModel: null,
     dispatchClaude: null,

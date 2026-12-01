@@ -5,6 +5,7 @@
 - 控制台作为**人机会话总线**的服务端实现：与 cc-connect 之间的 CWIP 传输（`cwip/`）、
   AG-UI 事件契约与事件库（`bus/`）、双面扇出（`fanout/`，M3.13-4）、
   托管 Agent 的飞书入口（`feishu/`，M3.13-4b）、
+  **非托管的飞书会话镜像**（`mirror/`，2026-12-01）、
   会话键映射（`keys/`）。
 - 协议事实源：**docs/arch/08 人机会话总线设计**（钉 cc-connect commit `61a3391d`）。
   本文只记工程约定，方案与裁决一律回写 arch。
@@ -17,9 +18,15 @@
   轮次归属（`run.ts`）、去重键（`frame-key.ts`）、订阅扇出（`subscribers.ts`）、总线（`service.ts`）、组帧契约（`wire.ts`）。
 - `keys/` - 会话键（`{platform}:{scope}:{user_id}`）的构造与解析。
 - `input/` - 输入路径：判定链 → 开轮 → 注入上游；待批处置 → resume → 回注。
+  契约（窄接口 / 错误码 / 常量）在 `contracts.ts`，判定链本体在 `service.ts`。
+  注入落点按会话形态分两路：托管走 CWIP 网关，镜像落 `session_injection`
+  （由 aw-node 拉取后调本机 cc-connect webhook）。
 - `fanout/` - 扇出：会话事件 → 飞书消息（`render.ts`）→ 既有发件箱（`feishu.ts`）。
 - `feishu/` - 托管 Agent 的飞书入口：长连接对齐（`managed.ts`）、飞书消息与待批回调
   汇入会话输入的**同一条判定链**。飞书 SDK 在 `src/adapters/feishu/`，本层只认窄接口。
+- `mirror/` - 飞书会话镜像（**非托管**形态）：轮次装配状态机（`assemble.ts`）、
+  aw-node 上报的消费入口（`service.ts`）。aw-node 只读轮询本机 cc-connect 管理 API
+  与飞书群消息后推增量，控制台不碰飞书凭据。
 
 ## 依赖方向
 
@@ -31,8 +38,9 @@
 - `cwip/` 只产出中立的入站事件，**不引入 AG-UI 类型**；AG-UI 映射在 `bus/`。
 - 本层**不认识前端**：任何 assistant-ui / AG-UI 的类型不出现在这里。
   （`bus/` 用的是 **AG-UI 协议类型** `@ag-ui/core`，不是前端组件类型。）
-- `input/` 只依赖 `SessionUpstream` **窄接口**（注入/回注/在线判定），
-  不直接依赖 CWIP 网关——测试用假实现，网关满足该接口即可。
+- `input/` 只依赖 `SessionUpstream` **窄接口**（注入/回注/在线判定）与
+  `SessionInputMirror` 窄接口（登记注入轮），不直接依赖 CWIP 网关与镜像服务——
+  测试用假实现，网关与镜像服务满足接口即可。契约集中在 `input/contracts.ts`。
 
 ## 硬约束（写进实现，不是建议）
 
@@ -68,14 +76,19 @@
   `rawEvent` 存原帧且**一份原帧只挂一个事件**。
 - 落库顺序必须与上游帧顺序一致：总线内部串行化，不并发追加。
 - 线程上有未决 interrupt 时，新一轮的 `resume[]` 必须**全部覆盖**，否则拒绝开轮。
+- 镜像装配的写入口是**受控公开面** `appendFrames` / `closeRun`（去重键跳重）；
+  除此之外不绕过总线直写事件表。
 
 ### 输入与扇出侧（`input/` / `fanout/`）
 
 - **Web 不是后门**：Web 输入与飞书输入走**同一条判定链**（arch/08 §6.1 的八项）。
-- **经典形态不受影响**：`agent_conversation.mode` 不是 `managed` 的 Agent 一律拒绝控制台输入。
+- **形态准入**：控制台输入要求 `mode === 'managed'` 或 `mirrorEnabled === true`；
+  在线判定按形态分两路——托管看网关连接，镜像看 Agent 所在机器的 aw-node 心跳
+  （`MACHINE_HEARTBEAT.timeoutMs`）。镜像形态不新建会话（会话由飞书侧自然产生）。
 - **流键第一段恒为该 Agent 的平台实例名**（`agent_conversation.cc_platform_name`，缺省 `console`），
   且必须等于 cc-connect 里 cloud_web 平台实例的 `name`——不一致时上游按会话键反查平台会失败
   （定时消息发不出去）。**不是全局常量**：多 Agent 可各有一个平台实例名。
+  镜像会话例外：流键就是 cc-connect 的飞书会话键本身（`feishu:<chatID>:<userID>`）。
 - **注入的 `msg_id` 必须稳定**（上游据此去重）：用轮次 id，一轮一个。
 - **答复沿用原轮的 `reply_ctx`**：上游按它把答复送回同一轮（§3.5 第 13 条）。
 - **待批处置幂等**：同一 `interruptId` 只接受一次处置，重复调用返回既有结果。
@@ -98,3 +111,22 @@
 - **事件去重与控制台自己的飞书入口共用 `feishu_event` 表**，同一 event_id 只处理一次。
 - **凭据只写不读**：密钥只在 `system_config`（动态键）与连接器之间流转，
   不进日志、不进 API 响应。
+
+### 镜像侧（`mirror/`，非托管形态）
+
+- **镜像帧没有 `rawEvent`**：没有 CWIP 原帧，扇出按原帧类型判定天然跳过，
+  另有显式闸（`mirror_enabled` 的会话一律不扇出到飞书）双保险防回声。
+- **整轮到达后一次落库**：开轮（user 条目）→ 收轮（assistant 条目 + 附件 + `RUN_FINISHED`）
+  一次写齐，不做逐字流式；「轮次未结束不得再来 RUN_STARTED」由装配状态机保证。
+- **控制台注入的轮只开一次**：判定链先 `beginInjectedTurn` 登记，装配器见到
+  该 user 条目不再开轮，只等 assistant 条目续写。
+- **附件晚到有宽限窗口**：assistant 条目到了而附件未到，等宽限（默认 8s）再收轮；
+  超时才收。附件以 `ACTIVITY_SNAPSHOT`（`activityType='attachment'`）补在收轮前。
+- **注入无答复按截断收口**：注入后超时（默认 60s）仍无 assistant 条目，
+  `markTruncated` 收口（cc-connect 会话忙时 webhook 静默丢弃，这就是「无答复」）。
+- **去重键 = 内容指纹**：文本按 `mirror:<流>:<角色>:<内容>:<时间戳>` 哈希、
+  附件按 `mirror:att:<messageId>`——aw-node 丢游标全量重推也不会重复。
+- **控制台不碰飞书凭据**：飞书 app 凭据只在 aw-node 本机使用（读本机 cc-connect 配置），
+  永不上报；控制台只收 aw-node 推来的增量。
+- **富媒体字节**：aw-node 下载飞书资源（≤8MB）随上报带 base64，控制台落盘
+  `workspace/session-attachments/` 并经 `/api/sessions/:key/attachments/:id` 代理。

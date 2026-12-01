@@ -82,7 +82,7 @@ function fakeInput() {
         throw new Error("不该被调用");
       },
       agentConnected() {
-        return true;
+        return Promise.resolve(true);
       },
       async submitMessage(input: {
         streamKey: string;

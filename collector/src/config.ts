@@ -35,6 +35,8 @@ export interface CollectorConfig {
   configSyncMs: number;
   /** 调度轮询间隔;0 表示关闭 A2A 自动唤醒 */
   dispatchMs: number;
+  /** 飞书会话镜像轮询间隔;0 表示关闭镜像(控制台不旁路观察 cc-connect 会话) */
+  mirrorMs: number;
   /** 单次 headless 会话超时;超时后 SIGTERM 再 SIGKILL */
   sessionTimeoutMs: number;
   /** 调度会话使用的模型名;空表示用 claude CLI 默认模型 */
@@ -177,6 +179,7 @@ export function loadConfig(options: LoadConfigOptions = {}): CollectorConfig {
     discoveryMs: readInt(env, "AW_DISCOVERY_MS", 5 * 60_1_000, 30_000, 60 * 60_1_000),
     configSyncMs: readInt(env, "AW_CONFIG_SYNC_MS", 60_000, 10_000, 60 * 60_1_000),
     dispatchMs: readInt(env, "AW_DISPATCH_MS", 30_000, 0, 60 * 60_000),
+    mirrorMs: readInt(env, "AW_MIRROR_MS", 3_000, 0, 60 * 60_000),
     sessionTimeoutMs: readInt(env, "AW_SESSION_TIMEOUT_MS", 30 * 60_000, 60_000, 24 * 60 * 60_000),
     dispatchModel: optionalText(env, "AW_DISPATCH_MODEL"),
     dispatchClaude: optionalText(env, "AW_DISPATCH_CLAUDE"),

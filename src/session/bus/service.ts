@@ -147,6 +147,51 @@ export class SessionBus {
     return this.enqueue(() => this.ingestNow(event));
   }
 
+  /**
+   * 镜像装配的追加入口：把一组成型的 AG-UI 帧挂到某个轮次上，不走 CWIP 映射。
+   *
+   * dedupeKey 由调用方给（镜像按内容指纹），库层按它整批去重——aw-node 丢游标
+   * 重推同一批帧时，这里落不进第二条；调用方据此决定要不要登记轮次状态。
+   */
+  async appendFrames(input: {
+    streamKey: string;
+    runId: string;
+    frames: AgUiEvent[];
+    dedupeKey: string;
+    agentId?: string;
+  }): Promise<{ duplicate: boolean }> {
+    return this.enqueue(async () => {
+      const state = this.streamState(input.streamKey);
+      let run = state.runs.get(input.runId);
+      if (run === undefined) {
+        // 装配器重启后内存里没有这轮：登记一条占位，状态列与续传口径才对得上
+        run = {
+          runId: input.runId,
+          streamKey: input.streamKey,
+          replyCtx: "",
+          status: "open",
+          ...(input.agentId === undefined ? {} : { agentId: input.agentId }),
+        };
+        state.runs.set(run.runId, run);
+      }
+      const result = await this.append(state, input.dedupeKey, input.frames);
+      return result;
+    });
+  }
+
+  /** 关一轮（镜像装配用）：落 RUN_FINISHED(success) 并把轮次标记收尾 */
+  async closeRun(streamKey: string, runId: string): Promise<void> {
+    return this.enqueue(async () => {
+      const state = this.streamState(streamKey);
+      const run = state.runs.get(runId);
+      if (run === undefined || run.status !== "open") {
+        return;
+      }
+      run.status = "finished";
+      await this.append(state, `mirror:close:${runId}`, [runFinishedEvent(run, { outcome: "success" })]);
+    });
+  }
+
   private async ingestNow(event: CwipEvent): Promise<void> {
     if (event.kind === "disconnected") {
       this.truncateRunsOfAgent(event.agentId);
@@ -273,9 +318,9 @@ export class SessionBus {
     state: StreamState,
     dedupeKey: string,
     events: AgUiEvent[],
-  ): Promise<void> {
+  ): Promise<{ duplicate: boolean }> {
     if (events.length === 0) {
-      return;
+      return { duplicate: false };
     }
     const createdAt = this.now();
     const result = await appendSessionEvents(this.db, {
@@ -288,7 +333,7 @@ export class SessionBus {
       createdAt,
     });
     if ("duplicate" in result) {
-      return;
+      return { duplicate: true };
     }
     const rows: SessionEventRow[] = [];
     for (const [index, event] of events.entries()) {
@@ -305,6 +350,7 @@ export class SessionBus {
       });
     }
     this.subscribers.emit(state.streamKey, rows);
+    return { duplicate: false };
   }
 
   /** 上游断开：该 Agent 名下没有终态的轮次判定为截断，不补终态事件 */

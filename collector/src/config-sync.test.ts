@@ -97,6 +97,15 @@ function fakeClient(
       onAck?.();
       return { ok: true, config_status: "effective", acked: acks.map((a) => a.agent_id) };
     },
+    async postSessionMirror() {
+      return { ok: true };
+    },
+    async pullSessionInjections() {
+      return { items: [] };
+    },
+    async ackSessionInjection() {
+      return { ok: true };
+    },
   };
 }
 
