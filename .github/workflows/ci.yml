@@ -166,14 +166,21 @@ jobs:
           echo "tag=main-$sha_short" >> "$GITHUB_OUTPUT"
           echo "image=$TCR_REGISTRY/$TCR_NAMESPACE/$IMAGE_NAME:main-$sha_short" >> "$GITHUB_OUTPUT"
 
-      # id 供结论裁定用:登录失败属配置错误,不进重试(避免白建镜像且盖住真错)
-      - name: Login TCR / 登录镜像仓库
+      # id 供结论裁定用:凭据缺失属配置错误,不进重试(避免白建镜像且盖住真错)。
+      # 不用 docker/login-action:本机所有自托管 runner 同用户共用一把登录钥匙串(credsStore: osxkeychain),
+      # 任何 job 的 docker logout 都会抹掉共享凭据 → 本 job 推送时退化为匿名(insufficient_scope)。
+      # DOCKER_AUTH_CONFIG 的内联凭据在 docker/cli 里优先于钥匙串,本 job 不再 login/logout;
+      # 代价是不再预校验密码,密码错会在推送时才暴露(azerothcore-wotlk PR #8 同款修复)。
+      - name: Set TCR auth / 内联凭据(DOCKER_AUTH_CONFIG)
         id: login
-        uses: docker/login-action@v4
-        with:
-          registry: ${{ env.TCR_REGISTRY }}
-          username: ${{ secrets.TCR_USERNAME }}
-          password: ${{ secrets.TCR_PASSWORD }}
+        env:
+          TCR_USERNAME: ${{ secrets.TCR_USERNAME }}
+          TCR_PASSWORD: ${{ secrets.TCR_PASSWORD }}
+        run: |
+          set -eu
+          [ -n "$TCR_USERNAME" ] && [ -n "$TCR_PASSWORD" ] || { echo "ERROR: TCR_USERNAME/TCR_PASSWORD 未配置" >&2; exit 1; }
+          auth=$(printf '%s:%s' "$TCR_USERNAME" "$TCR_PASSWORD" | base64 | tr -d '\n')
+          echo "DOCKER_AUTH_CONFIG={\"auths\":{\"${TCR_REGISTRY}\":{\"auth\":\"${auth}\"}}}" >> "$GITHUB_ENV"
 
       # 只构建不入库:load 进本地 docker,构建缓存留在构建机上,
       # 推送交给后面的独立步骤——挂死时只需重推,不必重建。
@@ -298,14 +305,18 @@ jobs:
         id: vars
         run: echo "sha_short=$(git rev-parse --short=7 "$GITHUB_SHA")" >> "$GITHUB_OUTPUT"
 
-      # deploy.sh 内 docker pull 私有镜像(含回滚路径),登录态须在 job 内先行建立
-      # (与 ai-invest 同款:登录失败属配置错误,直接红,不带病部署)
-      - name: Login TCR / 登录镜像仓库
-        uses: docker/login-action@v4
-        with:
-          registry: ${{ env.TCR_REGISTRY }}
-          username: ${{ secrets.TCR_USERNAME }}
-          password: ${{ secrets.TCR_PASSWORD }}
+      # deploy.sh 内 docker pull 私有镜像(含回滚路径),凭据须在 job 内先行就位
+      # (与 ai-invest 同款:凭据缺失属配置错误,直接红,不带病部署)。
+      # 内联 DOCKER_AUTH_CONFIG 取代 login-action:不读写本机共享的登录钥匙串(见 build job 注释)。
+      - name: Set TCR auth / 内联凭据(DOCKER_AUTH_CONFIG)
+        env:
+          TCR_USERNAME: ${{ secrets.TCR_USERNAME }}
+          TCR_PASSWORD: ${{ secrets.TCR_PASSWORD }}
+        run: |
+          set -eu
+          [ -n "$TCR_USERNAME" ] && [ -n "$TCR_PASSWORD" ] || { echo "ERROR: TCR_USERNAME/TCR_PASSWORD 未配置" >&2; exit 1; }
+          auth=$(printf '%s:%s' "$TCR_USERNAME" "$TCR_PASSWORD" | base64 | tr -d '\n')
+          echo "DOCKER_AUTH_CONFIG={\"auths\":{\"${TCR_REGISTRY}\":{\"auth\":\"${auth}\"}}}" >> "$GITHUB_ENV"
 
       - name: Snapshot state / 记录发布前现场
         run: |
