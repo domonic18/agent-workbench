@@ -4,27 +4,32 @@
 
 ## 现状
 
-- 当前分支 `feat/dsh-plugin-framework` 是**新框架**：`main` 上的中心化控制台已从工作树删除（回退锚点 tag `pre-dsh-subtraction`），本分支长期不合入 `main`，`main` 冻结为维护模式。
-- 本轮只交付**框架骨架 + 骨架插件** `plugins/aw-plugin-hello`；审计/授权、用量、知识、派工、A2A、飞书入口等能力插件按 [docs/arch/00 §6](docs/arch/00-总体架构设计.md) 的顺序逐个重写。
+- 集成分支 `develop` 已交付**阶段 0（框架骨架 + 骨架插件 `plugins/aw-plugin-hello`）**与**阶段 1（自建中继：账号 + 设备注册 + 加密中继）**；各阶段短分支 PR 回 `develop`，长期不合入 `main`（`main` 冻结为维护模式，回退锚点 tag `pre-dsh-subtraction`）。
+- 后续审计/授权、用量、知识、派工、A2A、飞书入口等能力插件按 [docs/arch/00 §6](docs/arch/00-总体架构设计.md) 的顺序逐个重写。
 - 改判与回退方式见 [docs/adr/0001-dsh-plugin-rebase.md](docs/adr/0001-dsh-plugin-rebase.md)。
 
 ## 快速开始
 
-需要 Node 24、pnpm 9.15.9、宿主 `dsh 0.3.0-rc.4`（`npm install -g @deepseek-ai/dsh@0.3.0-rc.4`）。
+需要 Node 24、pnpm 9.15.9、宿主 `dsh 0.3.0-rc.4`（`npm install -g @deepseek-ai/dsh@0.3.0-rc.4`）；自建中继另需 Docker。
 
 ```sh
 pnpm install
-make check              # typecheck + lint + test + 清单守卫 + DSH 装载冒烟(不需要 PostgreSQL)
+make check              # typecheck + lint + test + 清单守卫 + DSH 装载冒烟(不需要 PostgreSQL/Docker)
 sh scripts/dev-dsh.sh   # 只跑装载冒烟(独立 DSH_HOME,不碰本机 ~/.dsh)
+
+# 自建中继(阶段 1):完整说明见 relay/README.md
+make relay-smoke        # 隔离冒烟(临时项目/端口/口令/卷)
+cp relay/.env.example relay/.env && make relay-up
 ```
 
 ## 目录结构
 
 ```
 plugins/aw-plugin-*/   插件(双清单 + host 侧 src/ + locale/)
-scripts/               清单守卫、装载冒烟、备份脚本
+relay/                 自建中继部署脚手架(compose、env 示例、overlay 示例、运行手册)
+scripts/               清单守卫、装载冒烟、中继冒烟、备份脚本
 docs/                  现行文档(arch/00、arch/01-插件开发约定、adr/0001)与历史方案
-Makefile               唯一质量闸门 make check
+Makefile               唯一质量闸门 make check(另有 relay-* 目标)
 ```
 
 ## 文档

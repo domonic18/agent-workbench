@@ -13,7 +13,7 @@ concurrency:
   group: ci-${{ github.ref }}
   cancel-in-progress: false
 
-# 本分支是 DSH 插件框架:没有服务端、镜像与迁移,生产发布仍在 main 的流水线。
+# 本分支是 DSH 插件框架:只有自建最小中继(单容器),生产发布仍在 main 的流水线。
 jobs:
   # ---------------------------------------------------------------- 静态检查与单测
   check:
@@ -68,3 +68,26 @@ jobs:
 
       - name: Smoke / 装载冒烟(隔离 DSH_HOME)
         run: pnpm run smoke
+
+  # ---------------------------------------------------------------- 自建中继冒烟
+  relay-smoke:
+    name: Smoke / 自建中继(账号 + 设备注册)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 9.15.9
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: pnpm
+
+      - name: Install / 安装依赖
+        run: pnpm install --frozen-lockfile
+
+      - name: Smoke / 中继隔离冒烟(临时项目、端口与数据卷)
+        run: sh scripts/relay-smoke.sh

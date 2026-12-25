@@ -1,0 +1,9 @@
+# 把 ds-harness-remote 指向自建中继的 DSH overlay 示例。
+# 用法: dsh web --patch relay/dsh-remote.patch.yml
+# 按 id 覆盖会替换整段 config,必须重述保留字段;按本机角色把 role 改成 host 或 client,
+# serverUrl 改成 relay/.env 里 DSH_SERVER_PUBLIC_URL 的同值(本机 http://127.0.0.1:<RELAY_PORT>)。
+- id: ds-harness-remote
+  config:
+    enabled: true
+    role: host
+    serverUrl: http://127.0.0.1:8080
