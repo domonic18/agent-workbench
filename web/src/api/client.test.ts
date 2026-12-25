@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { api, ApiError, UNAUTHORIZED_EVENT } from "./client.js";
+import { getAuthSnapshot, markAuthenticated, markUnauthenticated } from "../stores/auth.js";
+import { api, ApiError } from "./client.js";
 
 function fakeResponse(status: number, body: unknown): Response {
   return {
@@ -13,6 +14,7 @@ describe("REST 客户端", () => {
   let fetchMock: ReturnType<typeof vi.fn>;
 
   beforeEach(() => {
+    markUnauthenticated();
     fetchMock = vi.fn(async () => fakeResponse(200, { ok: true }));
     vi.stubGlobal("fetch", fetchMock);
   });
@@ -51,14 +53,29 @@ describe("REST 客户端", () => {
     });
   });
 
-  it("401 广播未授权事件", async () => {
+  it("已登录会话收到 401 时回落未登录", async () => {
+    markAuthenticated();
     fetchMock.mockResolvedValueOnce(
       fakeResponse(401, { error: { code: "UNAUTHORIZED", message: "未登录" } }),
     );
-    const listener = vi.fn();
-    window.addEventListener(UNAUTHORIZED_EVENT, listener);
     await expect(api.get("/api/overview")).rejects.toBeInstanceOf(ApiError);
-    window.removeEventListener(UNAUTHORIZED_EVENT, listener);
-    expect(listener).toHaveBeenCalledOnce();
+    expect(getAuthSnapshot()).toEqual({ status: "unauthenticated", setupRequired: false });
+  });
+
+  it("旧代次的迟到 401 不推翻重新登录后的状态", async () => {
+    markUnauthenticated();
+    markAuthenticated();
+    let settle: (value: Response) => void = () => {};
+    fetchMock.mockReturnValueOnce(
+      new Promise<Response>((resolve) => {
+        settle = resolve;
+      }),
+    );
+    const pending = api.get("/api/overview");
+    markUnauthenticated();
+    markAuthenticated();
+    settle(fakeResponse(401, { error: { code: "UNAUTHORIZED", message: "未登录" } }));
+    await expect(pending).rejects.toBeInstanceOf(ApiError);
+    expect(getAuthSnapshot()).toEqual({ status: "authenticated" });
   });
 });

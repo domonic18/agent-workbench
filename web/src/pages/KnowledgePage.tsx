@@ -47,8 +47,6 @@ export function KnowledgePage() {
       }),
     initialPageParam: null as string | null,
     getNextPageParam: (last) => last.nextCursor,
-    retry: (count, caught) =>
-      !(caught instanceof ApiError && caught.status === 401) && count < 2,
   });
 
   const items = knowledgeQuery.data?.pages.flatMap((page) => page.items) ?? [];

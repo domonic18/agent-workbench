@@ -14,8 +14,6 @@ export function AgentGuidePage() {
   const kit = useQuery({
     queryKey: ["agent-kit"],
     queryFn: fetchAgentKit,
-    retry: (count, caught) =>
-      !(caught instanceof ApiError && caught.status === 401) && count < 2,
   });
 
   const guide = kit.data?.guide ?? "";

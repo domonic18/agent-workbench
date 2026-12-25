@@ -1,26 +1,49 @@
 import { LogIn, ShieldCheck, Sparkles } from "lucide-react";
 import { type FormEvent, useCallback, useEffect, useRef, useState } from "react";
-import { Link, useNavigate, useSearchParams } from "react-router";
+import { Link } from "react-router";
 import { feishuLogin, feishuStatus, login } from "../api/auth.js";
 import { ApiError } from "../api/client.js";
-import { bootstrapStatus } from "../api/bootstrap.js";
 import { requestFeishuAuthCode } from "../components/auth/feishu-jsapi.js";
 import { Button } from "../components/ui/Button.js";
 import { EmptyState } from "../components/ui/EmptyState.js";
 import { Field, Input } from "../components/ui/Field.js";
-
-function safeNext(value: string | null): string {
-  if (value === null || !value.startsWith("/") || value.startsWith("//")) {
-    return "/overview";
-  }
-  return value;
-}
+import {
+  clearFeishuAutoLoginSuppression,
+  inFeishuAutoLoginCooldown,
+  isFeishuAutoLoginSuppressed,
+  markAuthenticated,
+  recordFeishuAutoLoginFailure,
+} from "../stores/auth.js";
 
 type FeishuPhase = "checking" | "auto" | "password";
 
+type FeishuOutcome = { ok: true } | { ok: false; message: string };
+
+/** 自动免登与手动点击共享同一次兑换,避免挂载与点击各触发一轮 */
+let feishuInFlight: Promise<FeishuOutcome> | null = null;
+
+function exchangeFeishu(appId: string): Promise<FeishuOutcome> {
+  if (feishuInFlight !== null) {
+    return feishuInFlight;
+  }
+  feishuInFlight = (async () => {
+    try {
+      const code = await requestFeishuAuthCode(appId);
+      await feishuLogin(code);
+      return { ok: true } as const;
+    } catch (caught) {
+      return {
+        ok: false,
+        message: caught instanceof ApiError ? caught.message : "飞书免登未完成,可使用口令登录",
+      } as const;
+    } finally {
+      feishuInFlight = null;
+    }
+  })();
+  return feishuInFlight;
+}
+
 export function LoginPage() {
-  const [params] = useSearchParams();
-  const navigate = useNavigate();
   const [password, setPassword] = useState("");
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -29,37 +52,37 @@ export function LoginPage() {
   const [feishuEnabled, setFeishuEnabled] = useState(false);
   const [feishuNotice, setFeishuNotice] = useState<string | null>(null);
   const appIdRef = useRef("");
+  const mountedRef = useRef(false);
 
-  const landAfterLogin = useCallback(
-    async (fallbackTarget: string) => {
-      let target = fallbackTarget;
-      try {
-        const status = await bootstrapStatus();
-        if (status.phase !== "ready") {
-          target = "/setup";
-        }
-      } catch {
-        // 状态读取失败不阻断登录,沿用 next
+  const attemptFeishuLogin = useCallback(async (automatic: boolean) => {
+    if (automatic) {
+      if (isFeishuAutoLoginSuppressed() || inFeishuAutoLoginCooldown()) {
+        setFeishuPhase("password");
+        return;
       }
-      navigate(target, { replace: true });
-    },
-    [navigate],
-  );
-
-  const attemptFeishuLogin = useCallback(async () => {
+    } else {
+      clearFeishuAutoLoginSuppression();
+    }
     setFeishuPhase("auto");
     setFeishuNotice(null);
-    try {
-      const code = await requestFeishuAuthCode(appIdRef.current);
-      await feishuLogin(code);
-      await landAfterLogin(safeNext(params.get("next")));
-    } catch (caught) {
-      setFeishuNotice(caught instanceof ApiError ? caught.message : "飞书免登未完成,可使用口令登录");
-      setFeishuPhase("password");
+    const outcome = await exchangeFeishu(appIdRef.current);
+    if (outcome.ok) {
+      // 认证跃迁不受组件是否已卸载影响
+      markAuthenticated();
+      return;
     }
-  }, [landAfterLogin, params]);
+    if (automatic) {
+      recordFeishuAutoLoginFailure();
+    }
+    if (!mountedRef.current) {
+      return;
+    }
+    setFeishuNotice(outcome.message);
+    setFeishuPhase("password");
+  }, []);
 
   useEffect(() => {
+    mountedRef.current = true;
     let cancelled = false;
     void (async () => {
       let appId = "";
@@ -69,7 +92,7 @@ export function LoginPage() {
       } catch {
         // 状态探测失败视同免登关闭
       }
-      if (cancelled) {
+      if (cancelled || !mountedRef.current) {
         return;
       }
       if (appId === "") {
@@ -78,12 +101,13 @@ export function LoginPage() {
       }
       appIdRef.current = appId;
       setFeishuEnabled(true);
-      await attemptFeishuLogin();
+      await attemptFeishuLogin(true);
     })();
     return () => {
       cancelled = true;
+      mountedRef.current = false;
     };
-  }, []);
+  }, [attemptFeishuLogin]);
 
   async function handleSubmit(event: FormEvent<HTMLFormElement>): Promise<void> {
     event.preventDefault();
@@ -92,14 +116,16 @@ export function LoginPage() {
     setNeedsSetup(false);
     try {
       await login(password);
-      await landAfterLogin(safeNext(params.get("next")));
+      markAuthenticated();
     } catch (caught) {
       if (caught instanceof ApiError && caught.code === "BOOTSTRAP_REQUIRED") {
         setNeedsSetup(true);
       }
       setError(caught instanceof ApiError ? caught.message : "登录失败,请稍后再试");
     } finally {
-      setPending(false);
+      if (mountedRef.current) {
+        setPending(false);
+      }
     }
   }
 
@@ -170,7 +196,7 @@ export function LoginPage() {
                   variant="secondary"
                   size="lg"
                   icon={<Sparkles size={16} aria-hidden="true" />}
-                  onClick={() => void attemptFeishuLogin()}
+                  onClick={() => void attemptFeishuLogin(false)}
                 >
                   使用飞书免登
                 </Button>

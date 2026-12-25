@@ -214,9 +214,12 @@ describe("GET /api/bootstrap/status", () => {
     });
     expect(empty.json().phase).toBe("awaiting_machine");
 
-    expect(
-      (await fixture.app.inject({ method: "GET", url: "/api/bootstrap/status" })).statusCode,
-    ).toBe(401);
+    const anonymous = await fixture.app.inject({
+      method: "GET",
+      url: "/api/bootstrap/status",
+    });
+    expect(anonymous.statusCode).toBe(401);
+    expect(anonymous.json()).toMatchObject({ error: { code: "UNAUTHORIZED" } });
 
     await identity.registerMachine({ id: "m1", hostname: "h", os: "linux", collectorVersion: "1" });
     const withMachine = await fixture.app.inject({

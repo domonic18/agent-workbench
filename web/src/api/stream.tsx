@@ -1,12 +1,14 @@
 import { useQueryClient } from "@tanstack/react-query";
 import { createContext, useContext, useEffect, useState, type ReactNode } from "react";
 import type { RealtimeStatus } from "../shared/labels.js";
+import { probeSession } from "./auth.js";
 
 const CLIENT_ID_KEY = "aw_client_id";
 const CLIENT_ID_PATTERN = /^[A-Za-z0-9_-]{1,128}$/;
 const BASE_DELAY_MS = 1_000;
 const MAX_DELAY_MS = 30_000;
 const FAILURES_BEFORE_DISCONNECT = 3;
+const INVALIDATION_WINDOW_MS = 200;
 
 interface SnapshotFrame {
   scopes: { scope: string; revision: number }[];
@@ -74,6 +76,50 @@ export function queryKeysForScope(scope: string): readonly ScopeInvalidation[] {
   return [{ queryKey: key, exact: false }];
 }
 
+export interface ScopeBatcher {
+  add(scope: string): void;
+  dispose(): void;
+}
+
+/** 首个 scope 立即失效,短窗口内的后续突发合并到窗口尾部一次 flush */
+export function createScopeBatcher(
+  flush: (scopes: string[]) => void,
+  windowMs = INVALIDATION_WINDOW_MS,
+): ScopeBatcher {
+  const pending = new Set<string>();
+  let timer: ReturnType<typeof setTimeout> | undefined;
+
+  const drain = (): void => {
+    if (pending.size === 0) {
+      return;
+    }
+    const scopes = [...pending];
+    pending.clear();
+    flush(scopes);
+  };
+
+  return {
+    add(scope) {
+      pending.add(scope);
+      if (timer !== undefined) {
+        return;
+      }
+      drain();
+      timer = setTimeout(() => {
+        timer = undefined;
+        drain();
+      }, windowMs);
+    },
+    dispose() {
+      if (timer !== undefined) {
+        clearTimeout(timer);
+      }
+      timer = undefined;
+      pending.clear();
+    },
+  };
+}
+
 export function useRealtimeStream(scopes: readonly string[]): RealtimeStatus {
   const queryClient = useQueryClient();
   const [status, setStatus] = useState<RealtimeStatus>("connecting");
@@ -86,13 +132,22 @@ export function useRealtimeStream(scopes: readonly string[]): RealtimeStatus {
     let disposed = false;
     let failures = 0;
 
-    const invalidate = (scope: string): void => {
-      for (const target of queryKeysForScope(scope)) {
-        void queryClient.invalidateQueries({
-          queryKey: target.queryKey,
-          exact: target.exact,
-        });
+    const batcher = createScopeBatcher((pending) => {
+      for (const scope of pending) {
+        for (const target of queryKeysForScope(scope)) {
+          void queryClient.invalidateQueries(
+            {
+              queryKey: target.queryKey,
+              exact: target.exact,
+            },
+            { cancelRefetch: false },
+          );
+        }
       }
+    });
+
+    const invalidate = (scope: string): void => {
+      batcher.add(scope);
     };
 
     const connect = (): void => {
@@ -134,9 +189,16 @@ export function useRealtimeStream(scopes: readonly string[]): RealtimeStatus {
         failures += 1;
         if (failures >= FAILURES_BEFORE_DISCONNECT) {
           setStatus("disconnected");
+          // 连续断流可能是会话失效,探测一次认证状态
+          if (failures === FAILURES_BEFORE_DISCONNECT) {
+            void probeSession();
+          }
         }
         if (disposed) {
           return;
+        }
+        if (timer !== undefined) {
+          clearTimeout(timer);
         }
         timer = setTimeout(connect, reconnectDelay(failures));
       };
@@ -145,6 +207,7 @@ export function useRealtimeStream(scopes: readonly string[]): RealtimeStatus {
     connect();
     return () => {
       disposed = true;
+      batcher.dispose();
       source?.close();
       if (timer !== undefined) {
         clearTimeout(timer);

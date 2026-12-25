@@ -44,8 +44,6 @@ export function TaskDrawer({ taskId, onClose, onOpenWorkItem }: TaskDrawerProps)
   const detail = useQuery({
     queryKey: ["task", taskId, "detail"],
     queryFn: () => fetchTask(taskId),
-    retry: (count, caught) =>
-      !(caught instanceof ApiError && caught.status === 401) && count < 2,
   });
   const events = useInfiniteQuery({
     queryKey: ["task", taskId, "events"],
@@ -56,8 +54,6 @@ export function TaskDrawer({ taskId, onClose, onOpenWorkItem }: TaskDrawerProps)
   const a2a = useQuery({
     queryKey: ["task", taskId, "a2a"],
     queryFn: () => fetchTaskA2a(taskId),
-    retry: (count, caught) =>
-      !(caught instanceof ApiError && caught.status === 401) && count < 2,
   });
   const agents = useQuery({ queryKey: ["agents"], queryFn: fetchAgents });
 

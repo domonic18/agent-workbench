@@ -56,8 +56,6 @@ export function KnowledgeDetail({ entryId, onClose }: KnowledgeDetailProps) {
   const detail = useQuery({
     queryKey: ["knowledge", "detail", entryId],
     queryFn: () => fetchKnowledgeEntry(entryId),
-    retry: (count, caught) =>
-      !(caught instanceof ApiError && caught.status === 401) && count < 2,
   });
 
   const entry = detail.data?.entry;

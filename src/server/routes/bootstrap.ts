@@ -1,4 +1,4 @@
-import type { FastifyInstance } from "fastify";
+import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { z } from "zod";
 import {
   completeBootstrap,
@@ -121,25 +121,33 @@ export function registerBootstrapRoutes(app: FastifyInstance, options: Bootstrap
     return { ok: true, expiresAt };
   });
 
-  app.get("/api/bootstrap/status", async (request, reply) => {
-    if (!(await hasConsoleCredential(db))) {
-      // 初始化前匿名可读:只暴露 awaiting_admin 相位,不含业务数据。
-      // SPA 必须先拿到相位才能把用户路由进 /setup;若此处返回 401,
-      // 前端会把任何 401 统一弹回登录页,形成初始化死循环。
-      return {
-        phase: "awaiting_admin",
-        machines: 0,
-        agents: 0,
-        next: "输入 bootstrap token 并设置管理员口令",
-      };
-    }
-    const guard = requireSession(db, now)(request, reply);
-    const rejected = await guard;
-    if (rejected !== undefined) {
-      return rejected;
-    }
-    return statusService.getStatus();
-  });
+  app.get(
+    "/api/bootstrap/status",
+    {
+      preHandler: [
+        async (request: FastifyRequest, reply: FastifyReply) => {
+          if (!(await hasConsoleCredential(db))) {
+            return undefined;
+          }
+          return requireSession(db, now)(request, reply);
+        },
+      ],
+    },
+    async () => {
+      if (!(await hasConsoleCredential(db))) {
+        // 初始化前匿名可读:只暴露 awaiting_admin 相位,不含业务数据。
+        // SPA 必须先拿到相位才能把用户路由进 /setup;若此处返回 401,
+        // 前端会把任何 401 统一弹回登录页,形成初始化死循环。
+        return {
+          phase: "awaiting_admin",
+          machines: 0,
+          agents: 0,
+          next: "输入 bootstrap token 并设置管理员口令",
+        };
+      }
+      return statusService.getStatus();
+    },
+  );
 
   app.get("/api/bootstrap/artifacts", async () => {
     // 匿名可读:只暴露公开产物名、大小与校验和,不含任何凭据

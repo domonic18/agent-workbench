@@ -9,7 +9,13 @@ import {
 import { exchangeFeishuCode, FeishuOauthError, type FeishuOauthUser } from "../../adapters/feishu/oauth.js";
 import type { Db } from "../../store/database.js";
 import { readSystemConfig } from "../../store/repositories/system-config.js";
-import { revokeOtherSessions, updateConsolePassword, verifyConsolePassword } from "../credential.js";
+import { findActiveSession } from "../../store/repositories/session.js";
+import {
+  hasConsoleCredential,
+  revokeOtherSessions,
+  updateConsolePassword,
+  verifyConsolePassword,
+} from "../credential.js";
 import { createLoginLockoutGuard } from "../login-lockout.js";
 import {
   clearSessionCookie,
@@ -126,6 +132,21 @@ export function registerAuthRoutes(app: FastifyInstance, options: AuthRoutesOpti
     const { id, expiresAt } = await startSession(db, now);
     reply.header("set-cookie", sessionCookie(id, isSecureRequest(request)));
     return { ok: true, expiresAt };
+  });
+
+  /**
+   * 会话探测:恒 200,匿名可读。前端据此判定「未初始化 / 未登录 / 已登录」,
+   * 不再拿业务接口的 401 反推登录态(探测本身不产生 401,也不续期会话)。
+   */
+  app.get("/api/auth/session", async (request) => {
+    const id = sessionIdFrom(request);
+    const session =
+      id === undefined ? undefined : await findActiveSession(db, id, now());
+    return {
+      authenticated: session !== undefined,
+      expiresAt: session?.expiresAt ?? null,
+      setupRequired: !(await hasConsoleCredential(db)),
+    };
   });
 
   app.get("/api/auth/feishu/status", async () => {

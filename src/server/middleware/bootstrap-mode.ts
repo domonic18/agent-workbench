@@ -6,6 +6,7 @@ import { hasConsoleCredential } from "../credential.js";
  *  非 /api 静态资源放行,让 /setup 页可加载;其余业务 API 一律 403。 */
 const BOOTSTRAP_ALLOW = new Set([
   "/healthz",
+  "/api/auth/session",
   "/api/bootstrap/admin",
   "/api/bootstrap/status",
   "/api/bootstrap/artifacts",

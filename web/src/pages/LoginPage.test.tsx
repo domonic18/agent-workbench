@@ -1,7 +1,15 @@
+import { StrictMode } from "react";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { MemoryRouter, Route, Routes } from "react-router";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ApiError } from "../api/client.js";
+import {
+  getAuthSnapshot,
+  inFeishuAutoLoginCooldown,
+  isFeishuAutoLoginSuppressed,
+  markUnauthenticated,
+  suppressFeishuAutoLogin,
+} from "../stores/auth.js";
 
 const auth = await import("../api/auth.js");
 vi.mock("../api/auth.js", () => ({
@@ -9,11 +17,6 @@ vi.mock("../api/auth.js", () => ({
   logout: vi.fn(),
   feishuStatus: vi.fn(),
   feishuLogin: vi.fn(),
-}));
-
-const bootstrap = await import("../api/bootstrap.js");
-vi.mock("../api/bootstrap.js", () => ({
-  bootstrapStatus: vi.fn(),
 }));
 
 const jsapi = await import("../components/auth/feishu-jsapi.js");
@@ -24,7 +27,9 @@ vi.mock("../components/auth/feishu-jsapi.js", () => ({
 import { LoginPage } from "./LoginPage.js";
 
 beforeEach(() => {
-  vi.clearAllMocks();
+  vi.resetAllMocks();
+  sessionStorage.clear();
+  markUnauthenticated();
   vi.mocked(auth.feishuStatus).mockResolvedValue({ enabled: false, appId: "" });
 });
 
@@ -32,15 +37,16 @@ afterEach(() => {
   cleanup();
 });
 
-function renderPage(next = "/overview"): void {
-  render(
+function renderPage(next = "/overview", strict = false): void {
+  const tree = (
     <MemoryRouter initialEntries={[`/login?next=${next}`]}>
       <Routes>
         <Route path="/login" element={<LoginPage />} />
         <Route path="/overview" element={<div>总览页</div>} />
       </Routes>
-    </MemoryRouter>,
+    </MemoryRouter>
   );
+  render(strict ? <StrictMode>{tree}</StrictMode> : tree);
 }
 
 describe("LoginPage 口令登录", () => {
@@ -65,6 +71,14 @@ describe("LoginPage 口令登录", () => {
     await waitFor(() => expect(screen.getByRole("alert").textContent).toContain("口令错误"));
     expect(screen.queryByRole("link", { name: /前往 \/setup/ })).toBeNull();
   });
+
+  it("口令登录成功后转为已认证", async () => {
+    vi.mocked(auth.login).mockResolvedValueOnce({ ok: true });
+    renderPage();
+    fireEvent.change(screen.getByLabelText("控制台口令"), { target: { value: "secret" } });
+    fireEvent.click(screen.getByRole("button", { name: "登录" }));
+    await waitFor(() => expect(getAuthSnapshot()).toEqual({ status: "authenticated" }));
+  });
 });
 
 describe("LoginPage 飞书免登", () => {
@@ -75,17 +89,26 @@ describe("LoginPage 飞书免登", () => {
     expect(jsapi.requestFeishuAuthCode).not.toHaveBeenCalled();
   });
 
-  it("免登开启时自动取 code 登录并落到目标页", async () => {
+  it("免登开启时自动取 code 登录并转为已认证", async () => {
     vi.mocked(auth.feishuStatus).mockResolvedValue({ enabled: true, appId: "cli_app" });
     vi.mocked(jsapi.requestFeishuAuthCode).mockResolvedValue("auth-code-1234");
     vi.mocked(auth.feishuLogin).mockResolvedValue({ ok: true, expiresAt: 1 });
-    vi.mocked(bootstrap.bootstrapStatus).mockResolvedValue({ phase: "ready" } as never);
 
-    renderPage("/overview");
-    await waitFor(() => expect(screen.getByText("总览页")).toBeTruthy());
+    renderPage();
+    await waitFor(() => expect(getAuthSnapshot()).toEqual({ status: "authenticated" }));
     expect(jsapi.requestFeishuAuthCode).toHaveBeenCalledWith("cli_app");
     expect(auth.feishuLogin).toHaveBeenCalledWith("auth-code-1234");
     expect(auth.login).not.toHaveBeenCalled();
+  });
+
+  it("严格模式重复挂载只发起一次自动免登", async () => {
+    vi.mocked(auth.feishuStatus).mockResolvedValue({ enabled: true, appId: "cli_app" });
+    vi.mocked(jsapi.requestFeishuAuthCode).mockResolvedValue("auth-code-1234");
+    vi.mocked(auth.feishuLogin).mockResolvedValue({ ok: true, expiresAt: 1 });
+
+    renderPage("/overview", true);
+    await waitFor(() => expect(getAuthSnapshot()).toEqual({ status: "authenticated" }));
+    expect(jsapi.requestFeishuAuthCode).toHaveBeenCalledTimes(1);
   });
 
   it("免登环境不支持时回落口令表单并给出重试入口", async () => {
@@ -98,6 +121,7 @@ describe("LoginPage 飞书免登", () => {
     await waitFor(() => expect(screen.getByRole("button", { name: "使用飞书免登" })).toBeTruthy());
     expect(screen.getByText(/飞书免登未完成/)).toBeTruthy();
     expect(screen.getByLabelText("控制台口令")).toBeTruthy();
+    expect(inFeishuAutoLoginCooldown()).toBe(true);
   });
 
   it("免登被服务端拒绝(未在白名单)时回落并展示原因", async () => {
@@ -110,5 +134,35 @@ describe("LoginPage 飞书免登", () => {
     renderPage();
     await waitFor(() => expect(screen.getByText("该飞书账号无权登录")).toBeTruthy());
     expect(screen.getByRole("button", { name: "使用飞书免登" })).toBeTruthy();
+  });
+
+  it("自动免登失败冷却期内不再自动重试", async () => {
+    vi.mocked(auth.feishuStatus).mockResolvedValue({ enabled: true, appId: "cli_app" });
+    vi.mocked(jsapi.requestFeishuAuthCode).mockRejectedValue(new Error("not supported"));
+
+    renderPage();
+    await waitFor(() => expect(screen.getByRole("button", { name: "使用飞书免登" })).toBeTruthy());
+    expect(jsapi.requestFeishuAuthCode).toHaveBeenCalledTimes(1);
+
+    cleanup();
+    renderPage();
+    await waitFor(() => expect(screen.getByRole("button", { name: "使用飞书免登" })).toBeTruthy());
+    expect(jsapi.requestFeishuAuthCode).toHaveBeenCalledTimes(1);
+  });
+
+  it("登出抑制后不自动免登，手动点击仍可重试", async () => {
+    suppressFeishuAutoLogin();
+    vi.mocked(auth.feishuStatus).mockResolvedValue({ enabled: true, appId: "cli_app" });
+    vi.mocked(jsapi.requestFeishuAuthCode).mockResolvedValue("auth-code-manual");
+    vi.mocked(auth.feishuLogin).mockResolvedValue({ ok: true, expiresAt: 1 });
+
+    renderPage();
+    await waitFor(() => expect(screen.getByRole("button", { name: "使用飞书免登" })).toBeTruthy());
+    expect(jsapi.requestFeishuAuthCode).not.toHaveBeenCalled();
+
+    fireEvent.click(screen.getByRole("button", { name: "使用飞书免登" }));
+    await waitFor(() => expect(getAuthSnapshot()).toEqual({ status: "authenticated" }));
+    expect(jsapi.requestFeishuAuthCode).toHaveBeenCalledWith("cli_app");
+    expect(isFeishuAutoLoginSuppressed()).toBe(false);
   });
 });

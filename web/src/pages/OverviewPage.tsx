@@ -93,8 +93,6 @@ export function OverviewPage() {
     queryFn: fetchOverview,
     // 派发挂起等机器侧状态随心跳(60s)更新,SSE 事件源不覆盖这类行级变化
     refetchInterval: 60_000,
-    retry: (count, caught) =>
-      !(caught instanceof ApiError && caught.status === 401) && count < 2,
   });
   const rosterQuery = useQuery({ queryKey: ["agents"], queryFn: fetchAgents });
   // 已发现未注册项目:机器发现上报里有、名册里没有——不提示就永远唤不醒也不可达

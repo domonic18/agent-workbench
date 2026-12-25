@@ -4,6 +4,11 @@ import { MemoryRouter, Route, Routes, useLocation } from "react-router";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { logout } from "../../api/auth.js";
 import { ThemeProvider } from "../../shared/theme.js";
+import {
+  getAuthSnapshot,
+  isFeishuAutoLoginSuppressed,
+  markAuthenticated,
+} from "../../stores/auth.js";
 import { AppShell } from "./AppShell.js";
 
 vi.mock("../../api/auth.js", () => ({
@@ -43,6 +48,8 @@ function renderShell(): void {
 
 describe("应用外壳", () => {
   beforeEach(() => {
+    sessionStorage.clear();
+    markAuthenticated();
     vi.stubGlobal("EventSource", FakeEventSource);
     vi.stubGlobal(
       "matchMedia",
@@ -60,6 +67,7 @@ describe("应用外壳", () => {
     vi.unstubAllGlobals();
     vi.mocked(logout).mockClear();
     localStorage.clear();
+    sessionStorage.clear();
   });
 
   it("侧栏按分组列出导航，顶栏右侧放主题开关与头像", () => {
@@ -98,7 +106,7 @@ describe("应用外壳", () => {
     expect(screen.getByRole("menuitem", { name: "退出登录" })).toBeTruthy();
   });
 
-  it("退出登录会调接口并跳回登录页", async () => {
+  it("退出登录会调接口、抑制自动免登并转为未登录", async () => {
     renderShell();
 
     fireEvent.click(screen.getByRole("button", { name: "账号菜单" }));
@@ -108,7 +116,8 @@ describe("应用外壳", () => {
       expect(logout).toHaveBeenCalledTimes(1);
     });
     await waitFor(() => {
-      expect(screen.getByTestId("pathname").textContent).toBe("/login");
+      expect(getAuthSnapshot()).toEqual({ status: "unauthenticated", setupRequired: false });
     });
+    expect(isFeishuAutoLoginSuppressed()).toBe(true);
   });
 });

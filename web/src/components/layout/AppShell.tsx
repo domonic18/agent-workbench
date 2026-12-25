@@ -13,9 +13,10 @@ import {
   ShieldCheck,
 } from "lucide-react";
 import { Suspense, useState } from "react";
-import { NavLink, Outlet, useLocation, useNavigate } from "react-router";
+import { NavLink, Outlet, useLocation } from "react-router";
 import { logout } from "../../api/auth.js";
 import { RealtimeProvider, useRealtimeStatus } from "../../api/stream.js";
+import { markUnauthenticated, suppressFeishuAutoLogin } from "../../stores/auth.js";
 import { APP_NAME, APP_NAME_EN, APP_VERSION } from "../../shared/app.js";
 import { REALTIME_LABEL, REALTIME_TONE } from "../../shared/labels.js";
 import { useTheme } from "../../shared/theme.js";
@@ -140,7 +141,6 @@ export function AppShell() {
 }
 
 function Shell() {
-  const navigate = useNavigate();
   const location = useLocation();
   const env = environment();
   const meta = pageMeta(location.pathname);
@@ -152,7 +152,8 @@ function Shell() {
     try {
       await logout();
     } finally {
-      navigate("/login", { replace: true });
+      suppressFeishuAutoLogin();
+      markUnauthenticated();
     }
   }
 
