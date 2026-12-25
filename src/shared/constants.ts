@@ -204,6 +204,10 @@ export type SessionOrigin = (typeof SESSION_ORIGINS)[number];
 export const SESSION_DECISIONS = ["allow", "deny", "allow_all", "cancel"] as const;
 export type SessionDecision = (typeof SESSION_DECISIONS)[number];
 
+/** Agent 的会话形态（arch/08）：经典 / 托管（CWIP 网关）/ 宿主（aw-node 起后端 CLI） */
+export const CONVERSATION_MODES = ["classic", "managed", "hosted"] as const;
+export type ConversationMode = (typeof CONVERSATION_MODES)[number];
+
 /**
  * 审计主体两个身份,别混用:
  * - `CONSOLE_ACTOR`:控制台系统自身发起(如代 Agent 申请授权)

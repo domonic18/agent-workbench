@@ -22,14 +22,15 @@ export interface SessionHandle {
   kill(signal?: NodeJS.Signals): void;
 }
 
-/** claude 候选目录:launchd 环境 PATH 极简,需按固定候选顺序兜底 */
+/** CLI 候选目录:launchd 环境 PATH 极简,需按固定候选顺序兜底 */
 export const CLAUDE_CANDIDATE_DIRS = ["/opt/homebrew/bin", "/usr/local/bin", "~/.local/bin"];
 
 /**
- * 解析 claude 可执行文件:显式 env → 当前 PATH → 常见安装目录。
+ * 解析 CLI 可执行文件:显式 env → 当前 PATH → 常见安装目录。
  * 解析不到返回 undefined(调度不挂载,采集不受影响)。
  */
-export function resolveClaudePath(
+export function resolveCliPath(
+  binary: string,
   envHint: string | null,
   pathEnv?: string,
   candidateDirs: readonly string[] = CLAUDE_CANDIDATE_DIRS,
@@ -43,7 +44,7 @@ export function resolveClaudePath(
     ...candidateDirs.map((item) => item.replace(/^~(?=\/)/, homedir())),
   ];
   for (const dir of dirs) {
-    const candidate = join(dir, "claude");
+    const candidate = join(dir, binary);
     if (existsSync(candidate)) {
       return candidate;
     }
@@ -51,10 +52,26 @@ export function resolveClaudePath(
   return undefined;
 }
 
-/** 子进程 PATH:注入 claude 与 node 所在目录,否则 shebang 解析 ENOENT */
-function childPath(claudePath: string): string {
+export function resolveClaudePath(
+  envHint: string | null,
+  pathEnv?: string,
+  candidateDirs: readonly string[] = CLAUDE_CANDIDATE_DIRS,
+): string | undefined {
+  return resolveCliPath("claude", envHint, pathEnv, candidateDirs);
+}
+
+export function resolveCodexPath(
+  envHint: string | null,
+  pathEnv?: string,
+  candidateDirs: readonly string[] = CLAUDE_CANDIDATE_DIRS,
+): string | undefined {
+  return resolveCliPath("codex", envHint, pathEnv, candidateDirs);
+}
+
+/** 子进程 PATH:注入 CLI 与 node 所在目录,否则 shebang 解析 ENOENT */
+export function cliChildPath(binaryPath: string): string {
   return [
-    dirname(claudePath),
+    dirname(binaryPath),
     dirname(process.execPath),
     process.env.PATH ?? "/usr/local/bin:/usr/bin:/bin",
   ].join(delimiter);
@@ -75,7 +92,7 @@ export function spawnClaudeSession(options: SessionOptions): SessionHandle {
     ],
     {
       cwd: options.cwd,
-      env: { ...process.env, PATH: childPath(options.claudePath) },
+      env: { ...process.env, PATH: cliChildPath(options.claudePath) },
       stdio: ["ignore", "pipe", "pipe"],
     },
   );

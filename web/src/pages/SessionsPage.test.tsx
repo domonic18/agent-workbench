@@ -14,6 +14,7 @@ function session(overrides: Partial<SessionSummary> = {}): SessionSummary {
     origin: "web",
     chatId: null,
     updatedAt: 1_700_000_000_000,
+    surface: "managed",
     running: false,
     pendingInterrupts: 0,
     connected: true,

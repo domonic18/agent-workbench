@@ -1,4 +1,6 @@
 import { api, newIdempotencyKey } from "./client.js";
+import type { ConversationMode } from "@shared/constants.js";
+import type { HostedBackend } from "@shared/hosted-backends.js";
 import type { AgentRuntime } from "./types.js";
 
 export type IdentityStatus = "active" | "disabled";
@@ -230,10 +232,47 @@ export function updateAgent(
 }
 
 /** 飞书会话镜像开关:PUT 是补丁语义,只动这一个字段 */
-export function setAgentMirror(id: string, mirrorEnabled: boolean): Promise<unknown> {
-  return api.put<unknown>(
+export function setAgentMirror(
+  id: string,
+  mirrorEnabled: boolean,
+): Promise<{ conversation: AgentConversation }> {
+  return setAgentConversation(id, { mirrorEnabled });
+}
+
+/** Agent 的会话形态记录（控制台会话面） */
+export interface AgentConversation {
+  agentId: string;
+  mode: ConversationMode;
+  ccProject: string;
+  ccPlatformName: string;
+  mirrorEnabled: boolean;
+  backend: HostedBackend;
+  backendSessionId: string;
+  enabledAt: number;
+}
+
+export function fetchAgentConversation(
+  id: string,
+): Promise<{ conversation: AgentConversation; guide: Record<string, unknown> }> {
+  return api.get<{ conversation: AgentConversation; guide: Record<string, unknown> }>(
     `/api/agents/${encodeURIComponent(id)}/conversation`,
-    { mirrorEnabled },
+  );
+}
+
+/** 切会话形态 / 选宿主后端 / 开关镜像 / 交接原生会话：PUT 是补丁语义，缺省字段保留现值 */
+export function setAgentConversation(
+  id: string,
+  input: {
+    mode?: ConversationMode;
+    backend?: HostedBackend;
+    mirrorEnabled?: boolean;
+    /** 宿主形态绑定的后端原生会话 id；空串清空绑定 */
+    backendSessionId?: string;
+  },
+): Promise<{ conversation: AgentConversation }> {
+  return api.put<{ conversation: AgentConversation }>(
+    `/api/agents/${encodeURIComponent(id)}/conversation`,
+    input,
     { idempotencyKey: newIdempotencyKey() },
   );
 }

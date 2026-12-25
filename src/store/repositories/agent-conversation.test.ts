@@ -3,6 +3,7 @@ import { openDatabase, type Db } from "../database.js";
 import {
   findAgentConversation,
   listAgentConversations,
+  updateAgentBackendSessionId,
   upsertAgentConversation,
 } from "./agent-conversation.js";
 
@@ -39,6 +40,8 @@ describe("agent_conversation 仓储", () => {
       ccProject: "proj",
       ccPlatformName: "console",
       mirrorEnabled: false,
+      backend: "claude",
+      backendSessionId: "",
       enabledAt: 100,
     });
     expect(await findAgentConversation(db, "agt_a")).toEqual(record);
@@ -82,6 +85,45 @@ describe("agent_conversation 仓储", () => {
     });
     expect(back.mode).toBe("classic");
     expect(back.enabledAt).toBe(100);
+  });
+
+  it("宿主形态：登记 backend 与原生会话 id，回填只动 hosted", async () => {
+    const hosted = await upsertAgentConversation(db, {
+      agentId: "agt_a",
+      mode: "hosted",
+      ccProject: "proj",
+      ccPlatformName: "console",
+      backend: "claude",
+      enabledAt: 100,
+    });
+    expect(hosted).toMatchObject({ mode: "hosted", backend: "claude", backendSessionId: "" });
+
+    await updateAgentBackendSessionId(db, "agt_a", "sess-native");
+    expect(await findAgentConversation(db, "agt_a")).toMatchObject({
+      backendSessionId: "sess-native",
+    });
+
+    const again = await upsertAgentConversation(db, {
+      agentId: "agt_a",
+      mode: "hosted",
+      ccProject: "proj",
+      ccPlatformName: "console",
+      enabledAt: 200,
+    });
+    expect(again).toMatchObject({ backend: "claude", backendSessionId: "sess-native" });
+
+    await upsertAgentConversation(db, {
+      agentId: "agt_a",
+      mode: "managed",
+      ccProject: "proj",
+      ccPlatformName: "console",
+      enabledAt: 300,
+    });
+    await updateAgentBackendSessionId(db, "agt_a", "sess-should-not-apply");
+    expect(await findAgentConversation(db, "agt_a")).toMatchObject({
+      mode: "managed",
+      backendSessionId: "sess-native",
+    });
   });
 
   it("按 Agent 列出", async () => {

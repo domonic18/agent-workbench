@@ -208,7 +208,12 @@ describe("会话屏对话面", () => {
   });
 
   it("镜像会话提示待批在飞书，附件落成图片与文件卡片", async () => {
-    const mirrorSession = { ...session, streamKey: "feishu:oc_x:ou_y", origin: "feishu" as const };
+    const mirrorSession = {
+      ...session,
+      streamKey: "feishu:oc_x:ou_y",
+      origin: "feishu" as const,
+      surface: "mirror" as const,
+    };
     vi.mocked(getSession).mockResolvedValue({
       session: mirrorSession,
       events: rows([
@@ -270,5 +275,31 @@ describe("会话屏对话面", () => {
     expect(screen.getByRole("img", { name: "shot.png" })).toBeDefined();
     expect(screen.getByText("report.pdf")).toBeDefined();
     expect(screen.getByText("2.0 KB")).toBeDefined();
+  });
+
+  it("飞书起源的宿主会话不是镜像：不显示镜像徽标与提示", async () => {
+    const hostedFeishu = {
+      ...session,
+      streamKey: "feishu:oc_x:ou_y",
+      origin: "feishu" as const,
+      chatId: "oc_x",
+      surface: "hosted" as const,
+    };
+    vi.mocked(getSession).mockResolvedValue({
+      session: hostedFeishu,
+      events: rows([
+        {
+          ...runStarted,
+          threadId: hostedFeishu.streamKey,
+          input: { ...runStarted.input, threadId: hostedFeishu.streamKey },
+        },
+        { ...successFinish, threadId: hostedFeishu.streamKey },
+      ]),
+    } as never);
+
+    renderSession(<SessionThread />);
+    expect(await screen.findByText("在吗")).toBeDefined();
+    expect(screen.queryByText("镜像会话")).toBeNull();
+    expect(screen.queryByText(/待批请在飞书里处理/)).toBeNull();
   });
 });

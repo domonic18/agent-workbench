@@ -79,6 +79,24 @@ class FakeConsole implements ConsoleClient {
     this.acks.push(request);
     return { ok: true };
   }
+  async pullHosted(): Promise<{ agents: never[]; items: never[] }> {
+    return { agents: [], items: [] };
+  }
+  async ackHosted(): Promise<{ ok: boolean }> {
+    return { ok: true };
+  }
+  async postHostedEvents(): Promise<{ ok: boolean; ingested: number; ignored: number }> {
+    return { ok: true, ingested: 0, ignored: 0 };
+  }
+  async postHostedStatus(): Promise<{ ok: boolean }> {
+    return { ok: true };
+  }
+  async abortHostedRuns(): Promise<{ ok: boolean }> {
+    return { ok: true };
+  }
+  async postHostedCatalog(): Promise<{ ok: boolean }> {
+    return { ok: true };
+  }
   pulledWith: string[] | null = null;
 }
 

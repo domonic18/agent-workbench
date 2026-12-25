@@ -8,9 +8,11 @@ import { agentNameMap } from "../../shared/agent-label.js";
 import {
   REALTIME_LABEL,
   REALTIME_TONE,
+} from "../../shared/labels.js";
+import {
   WORK_ITEM_ATTENTION_LABEL,
   WORK_ITEM_STATUS_LABEL,
-} from "../../shared/labels.js";
+} from "../../shared/work-item-labels.js";
 import { Badge } from "../ui/Badge.js";
 import { Button } from "../ui/Button.js";
 import { Dialog } from "../ui/Dialog.js";

@@ -14,6 +14,8 @@ import {
 import { createDispatchCycle, createRunEndReporter, type DispatchCycle } from "./dispatch.js";
 import { resolveClaudePath } from "./dispatch-session.js";
 import { DispatchStatusTracker } from "./dispatch-status.js";
+import { mountHostCycle } from "./agent-host-sync.js";
+import { availableHostedBackends, resolveHostBackendPaths } from "./agent-host/registry.js";
 import { scanCwdByProject } from "./discovery.js";
 import { createLogger, type Logger } from "./log.js";
 import { acquireLock, type SingleInstanceLock } from "./lock.js";
@@ -68,12 +70,19 @@ export function createDaemon(deps: DaemonDeps): CollectorDaemon {
     now,
     isRunning: () => running,
   });
+  // 宿主后端探测:发现上报与控制台宿主同步共用同一份结果(AW_HOST_MS=0 视为无宿主能力)
+  const hostBackendPaths = resolveHostBackendPaths({
+    claudeHint: config.hostClaude ?? config.dispatchClaude,
+    codexHint: config.hostCodex,
+    acpPresets: config.hostAcp,
+  });
   const discovery = createDiscoveryCycle({
     configs: config.ccConnectConfigs,
     extraProjects: config.extraProjects,
     client,
     logger,
     ccConnectDir: config.ccConnectDir,
+    backendsOf: () => (config.hostMs > 0 ? availableHostedBackends(hostBackendPaths) : []),
   });
   const configSync = createConfigSyncCycle({
     client,
@@ -143,6 +152,17 @@ export function createDaemon(deps: DaemonDeps): CollectorDaemon {
           logger,
         })
       : null;
+  // 宿主形态(hosted):aw-node 起本机后端 CLI 承接控制台会话
+  const hostMount = mountHostCycle({
+    client,
+    config,
+    cwdOf: (project) => scanCwds().get(project),
+    attributeSession: (id, project) => dispatchSessions.set(id, new Set([project])),
+    logger,
+    now,
+    paths: hostBackendPaths,
+  });
+  const agentHost = hostMount?.cycle ?? null;
   let lock: SingleInstanceLock | null = null;
   let running = true;
   let timer: ReturnType<typeof setTimeout> | null = null;
@@ -150,6 +170,7 @@ export function createDaemon(deps: DaemonDeps): CollectorDaemon {
   let discoveryTimer: ReturnType<typeof setInterval> | null = null;
   let configSyncTimer: ReturnType<typeof setInterval> | null = null;
   let dispatchTimer: ReturnType<typeof setInterval> | null = null;
+  let hostTimer: ReturnType<typeof setInterval> | null = null;
   let stopping: (() => void) | null = null;
 
   if (loaded.migrated) {
@@ -237,11 +258,16 @@ export function createDaemon(deps: DaemonDeps): CollectorDaemon {
       clearInterval(dispatchTimer);
       dispatchTimer = null;
     }
+    if (hostTimer !== null) {
+      clearInterval(hostTimer);
+      hostTimer = null;
+    }
     if (mirrorTimer !== null) {
       clearInterval(mirrorTimer);
       mirrorTimer = null;
     }
     dispatch?.stop();
+    agentHost?.stop();
     saveState(config.stateDir, state);
     lock?.release();
     lock = null;
@@ -302,6 +328,16 @@ export function createDaemon(deps: DaemonDeps): CollectorDaemon {
       dispatchTimer = setInterval(() => {
         void dispatch.once();
       }, config.dispatchMs);
+    }
+    if (agentHost !== null) {
+      logger.info("宿主会话模块已挂载", { hostMs: config.hostMs, backends: hostMount?.backends });
+      const runHostOnce = (): void => {
+        void agentHost.once().catch((error: unknown) => {
+          logger.error("宿主会话轮次异常", { error: error instanceof Error ? error.message : String(error) });
+        });
+      };
+      runHostOnce();
+      hostTimer = setInterval(runHostOnce, config.hostMs);
     }
     if (mirror !== null) {
       logger.info("会话镜像已挂载", { mirrorMs: config.mirrorMs });

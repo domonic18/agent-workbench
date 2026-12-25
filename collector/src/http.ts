@@ -10,6 +10,15 @@ import type {
   SessionMirrorRequestBody,
   SessionMirrorResponse,
 } from "../../src/shared/aw-node-wire.js";
+import type {
+  HostedAckRequest,
+  HostedAbortRequest,
+  HostedCatalogReport,
+  HostedEventsRequest,
+  HostedEventsResponse,
+  HostedPullResponse,
+  HostedStatusRequest,
+} from "../../src/shared/hosted-wire.js";
 
 export interface OutgoingEvent {
   seq: number;
@@ -119,6 +128,18 @@ export interface ConsoleClient {
   pullSessionInjections(projects: string[]): Promise<SessionInjectionPullResponse>;
   /** 回执注入结果 */
   ackSessionInjection(request: SessionInjectionAckRequest): Promise<{ ok: boolean }>;
+  /** 拉取本机 hosted 形态 Agent 的会话清单与待执行项 */
+  pullHosted(): Promise<HostedPullResponse>;
+  /** 回执宿主队列项执行结果 */
+  ackHosted(request: HostedAckRequest): Promise<{ ok: boolean }>;
+  /** 上报宿主后端归一化帧批 */
+  postHostedEvents(request: HostedEventsRequest): Promise<HostedEventsResponse>;
+  /** 登记后端原生会话 id 并保活 */
+  postHostedStatus(request: HostedStatusRequest): Promise<{ ok: boolean }>;
+  /** 宣判无终态轮次截断 */
+  abortHostedRuns(request: HostedAbortRequest): Promise<{ ok: boolean }>;
+  /** 上报原生会话目录列举结果 */
+  postHostedCatalog(request: HostedCatalogReport): Promise<{ ok: boolean }>;
 }
 
 function asProjects(value: unknown): string[] {
@@ -265,6 +286,52 @@ export function createConsoleClient(options: ConsoleClientOptions): ConsoleClien
 
     async ackSessionInjection(requestBody: SessionInjectionAckRequest) {
       await request(`${options.baseUrl}/api/aw-node/session-injection/ack`, {
+        method: "POST",
+        body: JSON.stringify(requestBody),
+      });
+      return { ok: true };
+    },
+
+    async pullHosted() {
+      return (await request(`${options.baseUrl}/api/aw-node/host/pull`, {
+        method: "POST",
+        body: "{}",
+      })) as HostedPullResponse;
+    },
+
+    async ackHosted(requestBody) {
+      await request(`${options.baseUrl}/api/aw-node/host/ack`, {
+        method: "POST",
+        body: JSON.stringify(requestBody),
+      });
+      return { ok: true };
+    },
+
+    async postHostedEvents(requestBody) {
+      return (await request(`${options.baseUrl}/api/aw-node/host/events`, {
+        method: "POST",
+        body: JSON.stringify(requestBody),
+      })) as HostedEventsResponse;
+    },
+
+    async postHostedStatus(requestBody) {
+      await request(`${options.baseUrl}/api/aw-node/host/status`, {
+        method: "POST",
+        body: JSON.stringify(requestBody),
+      });
+      return { ok: true };
+    },
+
+    async abortHostedRuns(requestBody) {
+      await request(`${options.baseUrl}/api/aw-node/host/abort`, {
+        method: "POST",
+        body: JSON.stringify(requestBody),
+      });
+      return { ok: true };
+    },
+
+    async postHostedCatalog(requestBody) {
+      await request(`${options.baseUrl}/api/aw-node/host/catalog`, {
         method: "POST",
         body: JSON.stringify(requestBody),
       });

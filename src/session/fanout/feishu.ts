@@ -10,6 +10,10 @@
  * `reply` 重发全文**——预览是过程行（`preview_start` / `update_message` 帧），
  * 正文是 `reply` 帧。两者在事件流里靠**原帧类型**区分（arch/08 §4.5 ③：
  * 原帧存档供后补解析），不靠事件类型猜。
+ *
+ * 宿主形态（hosted）的帧没有原帧（`rawEvent` 缺席）：其文本消息都是后端 CLI
+ * 的最终回答，按会话形态判定为正文。整条处理链串行，保证形态查询落定后
+ * 才处理后续的 `TEXT_MESSAGE_CONTENT` / `TEXT_MESSAGE_END`。
  */
 import { enqueuePush } from "../../reliability/outbox.js";
 import type { Db } from "../../store/database.js";
@@ -117,9 +121,10 @@ export function createFeishuFanout(options: FeishuFanoutOptions): FeishuFanout {
       return;
     }
     // 镜像形态不扇出：控制台看到的飞书内容本来就是 cc-connect 自己发进群里的，
-    // 再投一遍等于把 Agent 的答复复读给全群
+    // 再投一遍等于把 Agent 的答复复读给全群。宿主形态由控制台自己的后端 CLI 产出，
+    // 正是要投回群里的内容，不因残留的镜像开关被拦。
     const conversation = await findAgentConversation(options.db, binding.agentId);
-    if (conversation?.mirrorEnabled === true) {
+    if (conversation?.mode !== "hosted" && conversation?.mirrorEnabled === true) {
       return;
     }
     await enqueuePush(options.db, {
@@ -134,7 +139,17 @@ export function createFeishuFanout(options: FeishuFanoutOptions): FeishuFanout {
     });
   }
 
-  function handle(row: SessionEventRow): void {
+  /** 宿主形态的帧没有原帧可判：按会话形态认正文 */
+  async function isHostedStream(streamKey: string): Promise<boolean> {
+    const binding = await findSessionConversation(options.db, streamKey);
+    if (binding === undefined) {
+      return false;
+    }
+    const conversation = await findAgentConversation(options.db, binding.agentId);
+    return conversation?.mode === "hosted";
+  }
+
+  async function handle(row: SessionEventRow): Promise<void> {
     const payload = row.payload;
     const type = payload.type;
     const state = stateOf(row.streamKey);
@@ -144,8 +159,9 @@ export function createFeishuFanout(options: FeishuFanoutOptions): FeishuFanout {
       if (typeof messageId !== "string") {
         return;
       }
-      // 原帧是 `reply` 的才是正文；预览帧（preview_start / update_message）不投
-      if (rawFrameType(payload) === "reply") {
+      // 原帧是 `reply` 的才是正文；预览帧（preview_start / update_message）不投。
+      // 宿主形态没有原帧，文本消息都是最终回答
+      if (rawFrameType(payload) === "reply" || (await isHostedStream(row.streamKey))) {
         state.finalMessages.add(messageId);
       }
       return;
@@ -175,9 +191,7 @@ export function createFeishuFanout(options: FeishuFanoutOptions): FeishuFanout {
       if (!isFinal || text === "") {
         return;
       }
-      enqueue(async () => {
-        await deliver(row.streamKey, row.seq, renderSessionText(text));
-      });
+      await deliver(row.streamKey, row.seq, renderSessionText(text));
       return;
     }
 
@@ -186,9 +200,7 @@ export function createFeishuFanout(options: FeishuFanoutOptions): FeishuFanout {
       if (interrupts.length === 0) {
         return;
       }
-      enqueue(async () => {
-        await deliver(row.streamKey, row.seq, renderSessionInterrupt(interrupts, row.streamKey));
-      });
+      await deliver(row.streamKey, row.seq, renderSessionInterrupt(interrupts, row.streamKey));
     }
   }
 
@@ -197,8 +209,9 @@ export function createFeishuFanout(options: FeishuFanoutOptions): FeishuFanout {
       if (unsubscribe !== undefined) {
         return;
       }
+      // 逐条串行：TEXT_MESSAGE_START 可能要查形态，后续增量必须排在它后面
       unsubscribe = options.bus.subscribeAll((row) => {
-        handle(row);
+        enqueue(() => handle(row));
       });
     },
     stop() {

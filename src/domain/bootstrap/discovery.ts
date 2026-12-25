@@ -3,6 +3,10 @@ import type {
   DiscoveryReport,
   ScheduleReport,
 } from "../../shared/aw-node-wire.js";
+import {
+  normalizeHostedBackends,
+  type HostedBackend,
+} from "../../shared/hosted-backends.js";
 import type { Db } from "../../store/database.js";
 import {
   listActiveAgentProjects,
@@ -75,9 +79,10 @@ export async function saveDiscoveryReport(
   const receivedAt = input.now();
   // 定时任务快照单独落 machine.schedules 列:发现快照只管项目元数据,两件事不混在一列
   const projects = input.report.projects ?? [];
-  if (
-    !(await saveMachineDiscovery(db, input.machineId, JSON.stringify({ projects }), receivedAt))
-  ) {
+  const backends = normalizeHostedBackends(input.report.backends);
+  const snapshot =
+    backends.length === 0 ? JSON.stringify({ projects }) : JSON.stringify({ projects, backends });
+  if (!(await saveMachineDiscovery(db, input.machineId, snapshot, receivedAt))) {
     throw new BootstrapError("NOT_FOUND", `机器 ${input.machineId} 未注册`);
   }
   await saveMachineSchedules(db, input.machineId, normalizeSchedules(input.report.schedules ?? []));
@@ -189,4 +194,38 @@ export async function listDiscoveryForConsole(
     });
   }
   return views;
+}
+
+export interface MachineBackendsView {
+  machineId: string;
+  hostname: string;
+  displayName: string | null;
+  status: string;
+  /** 发现上报时刻;未上报过为 null */
+  receivedAt: number | null;
+  backends: HostedBackend[];
+}
+
+/** 各机探测到的宿主后端(供 /api/agent-backends 聚合);只解析合法标识,脏数据忽略 */
+export async function listMachineBackends(db: Db): Promise<MachineBackendsView[]> {
+  const machines = await listMachines(db, { limit: 200 });
+  return machines.map((machine) => {
+    let backends: HostedBackend[] = [];
+    if (machine.discoveryJson !== null) {
+      try {
+        const parsed = JSON.parse(machine.discoveryJson) as { backends?: unknown };
+        backends = normalizeHostedBackends(parsed.backends);
+      } catch {
+        // 损坏的发现数据按「无可用后端」处理
+      }
+    }
+    return {
+      machineId: machine.id,
+      hostname: machine.hostname,
+      displayName: machine.displayName,
+      status: machine.status,
+      receivedAt: machine.discoveryReceivedAt,
+      backends,
+    };
+  });
 }

@@ -2,7 +2,7 @@ import { useInfiniteQuery } from "@tanstack/react-query";
 import { ApiError } from "../../api/client.js";
 import { fetchWorkItemEvents, type WorkItemEvent } from "../../api/work-items.js";
 import { formatDateTime, formatRelativeTime } from "../../shared/format.js";
-import { WORK_ITEM_EVENT_LABEL } from "../../shared/labels.js";
+import { WORK_ITEM_EVENT_LABEL } from "../../shared/work-item-labels.js";
 import { Button } from "../ui/Button.js";
 import { JsonBlock } from "./JsonBlock.js";
 

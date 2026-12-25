@@ -5,7 +5,7 @@ import {
   WORK_ITEM_ATTENTION_LABEL,
   WORK_ITEM_ATTENTION_TONE,
   WORK_ITEM_STAGE_LABEL,
-} from "../../shared/labels.js";
+} from "../../shared/work-item-labels.js";
 import { Badge } from "../ui/Badge.js";
 import { Table, type TableColumn } from "../ui/Table.js";
 

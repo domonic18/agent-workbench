@@ -115,12 +115,13 @@ async function seedAgent(db: Db): Promise<void> {
   );
 }
 
-async function setManaged(db: Db, mode: "classic" | "managed"): Promise<void> {
+async function setManaged(db: Db, mode: "classic" | "managed" | "hosted"): Promise<void> {
   await upsertAgentConversation(db, {
     agentId: AGENT_ID,
     mode,
     ccProject: "proj",
     ccPlatformName: PLATFORM,
+    ...(mode === "hosted" ? { backend: "claude" } : {}),
     enabledAt: 1,
   });
 }
@@ -185,6 +186,37 @@ describe("托管 Agent 的飞书入口", () => {
     await hub.sync();
 
     expect(connector.calls.map((call) => call.appId)).toEqual(["cli_a", "cli_b"]);
+    expect(connector.closed).toEqual([AGENT_ID]);
+  });
+
+  it("宿主形态同样接管飞书入口", async () => {
+    const connector = fakeConnector();
+    const input = fakeInput();
+    const hub = createManagedFeishuHub({ db, input: input.service, connector });
+    await setManaged(db, "hosted");
+    await setCredential(db, "cli_a", "secret-a");
+    await hub.sync();
+    expect(connector.calls.map((call) => call.agentId)).toEqual([AGENT_ID]);
+
+    await connector.calls[0]?.onMessage({
+      eventId: "ev_hosted",
+      createTime: Date.now(),
+      chatId: "oc_1",
+      chatType: "group",
+      userId: "ou_1",
+      text: "宿主在吗",
+    });
+    expect(input.submitted).toEqual([
+      {
+        streamKey: `${PLATFORM}:oc_1:ou_1`,
+        content: "宿主在吗",
+        origin: "feishu",
+        actor: "ou_1",
+      },
+    ]);
+
+    await setManaged(db, "classic");
+    await hub.sync();
     expect(connector.closed).toEqual([AGENT_ID]);
   });
 

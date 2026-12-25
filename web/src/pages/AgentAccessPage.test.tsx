@@ -70,13 +70,56 @@ function fakeFetch(
         agents: [{ id: "agt_9", key: "recruit", project: "recruit", displayName: "recruit" }],
       });
     }
+    if (path.includes("/api/agent-backends")) {
+      return json({
+        items: [
+          { id: "claude", available: true, machines: ["mch_book"] },
+          { id: "codex", available: false, machines: [] },
+        ],
+      });
+    }
+    if (path.includes("/conversation")) {
+      if (init?.method === "PUT") {
+        const body = JSON.parse(String(init.body)) as {
+          mode?: string;
+          backend?: string;
+          mirrorEnabled?: boolean;
+        };
+        if (body.mode === "hosted") {
+          const backend = body.backend ?? "claude";
+          return json({
+            conversation: {
+              agentId: AGENT.id,
+              mode: "hosted",
+              ccProject: "aw",
+              ccPlatformName: "console",
+              mirrorEnabled: false,
+              backend,
+              backendSessionId: backend === "claude" ? "sess-native-1" : "",
+              enabledAt: 1,
+            },
+          });
+        }
+        expect(body.mirrorEnabled).toBe(true);
+        return json({ conversation: { mirrorEnabled: true } });
+      }
+      return json({
+        conversation: {
+          agentId: AGENT.id,
+          mode: "classic",
+          ccProject: "aw",
+          ccPlatformName: "console",
+          mirrorEnabled: false,
+          backend: "claude",
+          backendSessionId: "sess-native-1",
+          enabledAt: 0,
+        },
+        guide: {},
+      });
+    }
     if (path.includes("/api/agents")) {
       if (init?.method === "POST") {
         return json({ agent: AGENT, secret: "new-secret" });
-      }
-      if (init?.method === "PUT") {
-        expect(JSON.parse(String(init.body)).mirrorEnabled).toBe(true);
-        return json({ conversation: { mirrorEnabled: true } });
       }
       return json({ items: [AGENT], nextCursor: null });
     }
@@ -200,6 +243,39 @@ describe("协作接入页", () => {
     });
     // 开关开启后给出反馈
     expect(await screen.findByText(/已开启 外接机器人 的飞书会话镜像/)).toBeTruthy();
+  });
+
+  it("会话形态弹窗可切宿主并选后端", async () => {
+    const fetcher = fakeFetch();
+    vi.stubGlobal("fetch", fetcher);
+    renderPage();
+
+    expect(await screen.findByText("外接机器人")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: /会话形态/ }));
+    const dialog = await screen.findByRole("dialog", { name: /会话形态 ·/ });
+
+    const modeSelect = await within(dialog).findByLabelText("会话形态");
+    fireEvent.change(modeSelect, { target: { value: "hosted" } });
+    const backendSelect = (await within(dialog).findByLabelText("后端 CLI")) as HTMLSelectElement;
+    expect(backendSelect.value).toBe("claude");
+    // 原生会话交接只读展示既有会话 id 与接管命令
+    expect(within(dialog).getByText("claude --resume sess-native-1")).toBeTruthy();
+
+    fireEvent.change(backendSelect, { target: { value: "codex" } });
+    expect(
+      within(dialog).getByText(/切换后端会清空既有原生会话 id/),
+    ).toBeTruthy();
+
+    fireEvent.click(within(dialog).getByRole("button", { name: "保存" }));
+    await waitFor(() => {
+      const call = fetcher.mock.calls.find(
+        ([input, init]) =>
+          String(input).includes(`/api/agents/${AGENT.id}/conversation`) && init?.method === "PUT",
+      );
+      expect(call).toBeDefined();
+      expect(JSON.parse(String(call?.[1]?.body))).toMatchObject({ mode: "hosted", backend: "codex" });
+    });
+    expect(await screen.findByText(/会话形态已切为/)).toBeTruthy();
   });
 
   it("执行机面板列出待登记项目，勾选后一键登记", async () => {

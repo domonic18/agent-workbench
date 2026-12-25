@@ -13,9 +13,14 @@ import {
   type ManagedFeishuLogger,
 } from "../../session/feishu/managed.js";
 import { createSessionInputService } from "../../session/input/service.js";
+import { createHostedUpstream } from "../../session/hosted/upstream.js";
+import { createHostedCatalogStore } from "../../session/hosted/catalog.js";
 import type { Db } from "../../store/database.js";
+import { registerAgentBackendsRoutes } from "../routes/agent-backends.js";
 import { registerAgentConversationRoutes } from "../routes/agent-conversation.js";
 import { registerAgentFeishuRoutes } from "../routes/agent-feishu.js";
+import { registerAgentNativeSessionsRoutes } from "../routes/agent-native-sessions.js";
+import { registerAwNodeHostRoutes } from "../routes/aw-node-host.js";
 import { registerAwNodeRoutes } from "../routes/aw-node.js";
 import { registerAwNodeSessionRoutes } from "../routes/aw-node-session.js";
 import { registerSessionRoutes } from "../routes/sessions.js";
@@ -65,6 +70,10 @@ export function wireSessionPlane(app: FastifyInstance, options: SessionPlaneOpti
     ...timing,
     ...(mirrorHub === undefined ? {} : { mirror: mirrorHub.service }),
   });
+  // 宿主形态(hosted):aw-node 拉取注入/回注、上报后端归一化帧、登记后端会话身份
+  const hostedCatalog = createHostedCatalogStore(timing);
+  registerAwNodeHostRoutes(app, { db, bus: sessionBus, catalog: hostedCatalog, ...timing });
+  const hostedUpstream = createHostedUpstream({ db, ...timing });
   const cwipGateway = registerCwipGateway(app, {
     db,
     onEvent: (event) => {
@@ -80,6 +89,7 @@ export function wireSessionPlane(app: FastifyInstance, options: SessionPlaneOpti
     db,
     bus: sessionBus,
     upstream: cwipGateway,
+    hosted: hostedUpstream,
     ...(mirrorHub === undefined ? {} : { mirror: mirrorHub.service }),
     ...timing,
   });
@@ -104,7 +114,9 @@ export function wireSessionPlane(app: FastifyInstance, options: SessionPlaneOpti
   const syncManagedFeishu = async (): Promise<void> => {
     await managedHub?.sync();
   };
-  registerAgentConversationRoutes(app, { db, ...timing, onChanged: syncManagedFeishu });
+  registerAgentBackendsRoutes(app, { db, ...timing });
+  registerAgentConversationRoutes(app, { db, bus: sessionBus, ...timing, onChanged: syncManagedFeishu });
+  registerAgentNativeSessionsRoutes(app, { db, catalog: hostedCatalog, ...timing });
   registerAgentFeishuRoutes(app, { db, ...timing, onChanged: syncManagedFeishu });
   if (managedHub !== undefined) {
     void managedHub.sync();

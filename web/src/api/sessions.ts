@@ -3,6 +3,9 @@ import { api, newIdempotencyKey } from "./client.js";
 
 export type { SessionDecision, SessionOrigin };
 
+/** 会话形态：经典（未开启控制面）/ 托管（CWIP 网关）/ 宿主（aw-node 起后端 CLI）/ 镜像（旁路观察飞书会话） */
+export type ConversationSurface = "classic" | "managed" | "hosted" | "mirror";
+
 /** 会话绑定：归属与活跃时间 */
 export interface SessionBinding {
   streamKey: string;
@@ -10,6 +13,7 @@ export interface SessionBinding {
   origin: SessionOrigin;
   chatId: string | null;
   updatedAt: number;
+  surface: ConversationSurface;
 }
 
 /** 清单条目：绑定 + 当前状态 */

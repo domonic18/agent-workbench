@@ -1,4 +1,4 @@
-import { KeyRound, Radio, Ticket } from "lucide-react";
+import { KeyRound, Radio, Settings2, Ticket } from "lucide-react";
 import { useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import { ApiError } from "../../api/client.js";
@@ -9,6 +9,7 @@ import {
 } from "../../api/identity.js";
 import { AgentRegisterDialog } from "../identity/AgentRegisterDialog.js";
 import { AgentRotateDialog } from "../identity/AgentRotateDialog.js";
+import { AgentConversationDialog } from "./AgentConversationDialog.js";
 import { RUNTIME_LABEL } from "../../shared/labels.js";
 import { NARROW_QUERY, useMediaQuery } from "../../shared/useMediaQuery.js";
 import { Badge } from "../ui/Badge.js";
@@ -39,6 +40,7 @@ export interface AgentRosterProps {
 /** Agent 名册:登记、查看与轮换密钥 */
 export function AgentRoster({ agents, onCredentials, onEnroll }: AgentRosterProps) {
   const [rotating, setRotating] = useState<AgentRosterSummary | null>(null);
+  const [configuring, setConfiguring] = useState<AgentRosterSummary | null>(null);
   const [registering, setRegistering] = useState(false);
   const [issuing, setIssuing] = useState<string | null>(null);
   const [mirroring, setMirroring] = useState<string | null>(null);
@@ -102,6 +104,18 @@ export function AgentRoster({ agents, onCredentials, onEnroll }: AgentRosterProp
     </Button>
   );
 
+  const conversationButton = (agent: AgentRosterSummary) => (
+    <Button
+      size="sm"
+      variant="secondary"
+      className="max-md:flex-1"
+      icon={<Settings2 size={14} aria-hidden="true" />}
+      onClick={() => setConfiguring(agent)}
+    >
+      会话形态
+    </Button>
+  );
+
   const enrollButton = (agent: AgentRosterSummary) => (
     <Button
       size="sm"
@@ -136,6 +150,7 @@ export function AgentRoster({ agents, onCredentials, onEnroll }: AgentRosterProp
                 </div>
                 <div className={rowActions}>
                   {mirrorButton(agent)}
+                  {conversationButton(agent)}
                   <Button
                     size="sm"
                     variant="secondary"
@@ -177,6 +192,7 @@ export function AgentRoster({ agents, onCredentials, onEnroll }: AgentRosterProp
                 header: "操作",
                 render: (row) => (
                   <div className={rowActions}>
+                    {conversationButton(row)}
                     <Button
                       size="sm"
                       variant="secondary"
@@ -199,6 +215,7 @@ export function AgentRoster({ agents, onCredentials, onEnroll }: AgentRosterProp
         <p className={hint}>
           飞书镜像：旁路观察该 Agent 在 cc-connect 飞书会话里的往来（群消息、答复、图片文件），
           会话屏可见、不改动 cc-connect 任何配置；会话数据由该 Agent 所在机器的 aw-node 只读上报。
+          会话形态：托管（CWIP 网关）或宿主（aw-node 起后端 CLI）开启后，飞书与 Web 共用同一条会话、同一个待批。
         </p>
         <div className={rosterActions}>
           <Button variant="primary" className="max-md:w-full" onClick={() => setRegistering(true)}>
@@ -219,6 +236,10 @@ export function AgentRoster({ agents, onCredentials, onEnroll }: AgentRosterProp
             })
           }
         />
+      )}
+
+      {configuring === null ? null : (
+        <AgentConversationDialog agent={configuring} onClose={() => setConfiguring(null)} />
       )}
 
       {registering ? (

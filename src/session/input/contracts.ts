@@ -34,6 +34,33 @@ export interface SessionInputMirror {
   beginInjectedTurn(streamKey: string, runId: string): void;
 }
 
+/**
+ * 宿主形态（hosted）所需的窄接口：注入与待批回注落 `session_injection`，
+ * 由 Agent 所在机器的 aw-node 拉取执行（控制台不直连任何执行机）。
+ * 宿主上游（session/hosted/upstream.ts）满足它，测试可用假实现。
+ */
+export interface SessionInputHosted {
+  /** 入队一条消息注入：runId / replyCtx 与总线开出的轮次对齐 */
+  enqueueMessage(input: {
+    streamKey: string;
+    agentId: string;
+    runId: string;
+    replyCtx: string;
+    content: string;
+    ccProject: string;
+  }): Promise<boolean>;
+  /** 入队一条待批处置回注：interruptId 标出要应答的权限请求 */
+  enqueueDecision(input: {
+    streamKey: string;
+    agentId: string;
+    runId: string;
+    replyCtx: string;
+    interruptId: string;
+    decision: SessionDecision;
+    ccProject: string;
+  }): Promise<boolean>;
+}
+
 export type SessionInputErrorCode =
   | "EMPTY_CONTENT"
   | "CONTENT_TOO_LONG"
@@ -73,6 +100,8 @@ export interface SessionInputOptions {
   upstream: SessionUpstream;
   /** 镜像服务；缺省（测试/降级部署）时镜像形态发消息按未接受收口 */
   mirror?: SessionInputMirror;
+  /** 宿主上游；缺省（测试/降级部署）时宿主形态发消息按未接受收口 */
+  hosted?: SessionInputHosted;
   now?: () => number;
 }
 
