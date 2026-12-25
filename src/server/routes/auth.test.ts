@@ -334,3 +334,70 @@ describe("飞书免登", () => {
     }
   });
 });
+
+describe("会话探测", () => {
+  let db: Db;
+  let app: FastifyInstance;
+
+  afterEach(async () => {
+    await app.close();
+    await db.close();
+  });
+
+  it("已初始化未登录:恒 200,authenticated=false 且 setupRequired=false", async () => {
+    db = await openDatabase();
+    await ensureConsoleCredential(db, PASSWORD);
+    app = buildApp({ logLevel: "silent", db });
+
+    const anonymous = await app.inject({ method: "GET", url: "/api/auth/session" });
+    expect(anonymous.statusCode).toBe(200);
+    expect(anonymous.json()).toEqual({
+      authenticated: false,
+      expiresAt: null,
+      setupRequired: false,
+    });
+
+    const badCookie = await app.inject({
+      method: "GET",
+      url: "/api/auth/session",
+      headers: { cookie: "aw_session=not-a-session" },
+    });
+    expect(badCookie.statusCode).toBe(200);
+    expect(badCookie.json()).toMatchObject({ authenticated: false });
+  });
+
+  it("登录后携带会话 Cookie 返回 authenticated 与过期时间", async () => {
+    db = await openDatabase();
+    await ensureConsoleCredential(db, PASSWORD);
+    app = buildApp({ logLevel: "silent", db });
+    const login = await app.inject({
+      method: "POST",
+      url: "/api/auth/login",
+      payload: { password: PASSWORD },
+    });
+    const authenticated = await app.inject({
+      method: "GET",
+      url: "/api/auth/session",
+      headers: { cookie: cookieOf(login) },
+    });
+    expect(authenticated.statusCode).toBe(200);
+    expect(authenticated.json()).toMatchObject({ authenticated: true, setupRequired: false });
+    expect(typeof authenticated.json().expiresAt).toBe("number");
+
+    const anonymous = await app.inject({ method: "GET", url: "/api/auth/session" });
+    expect(anonymous.json()).toMatchObject({ authenticated: false, expiresAt: null });
+  });
+
+  it("未初始化:bootstrap mode 放行探测,setupRequired=true", async () => {
+    db = await openDatabase();
+    app = buildApp({ logLevel: "silent", db });
+
+    const probe = await app.inject({ method: "GET", url: "/api/auth/session" });
+    expect(probe.statusCode).toBe(200);
+    expect(probe.json()).toEqual({
+      authenticated: false,
+      expiresAt: null,
+      setupRequired: true,
+    });
+  });
+});

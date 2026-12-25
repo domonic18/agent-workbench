@@ -1,4 +1,4 @@
-export const UNAUTHORIZED_EVENT = "aw:unauthorized";
+import { authEpoch, reportUnauthorized } from "../stores/auth.js";
 
 export interface ApiErrorBody {
   error?: { code?: string; message?: string };
@@ -43,6 +43,7 @@ async function request<T>(
     headers["Idempotency-Key"] = options.idempotencyKey;
   }
 
+  const requestEpoch = authEpoch();
   const response = await fetch(path, {
     method,
     headers,
@@ -51,7 +52,7 @@ async function request<T>(
   });
 
   if (response.status === 401) {
-    window.dispatchEvent(new Event(UNAUTHORIZED_EVENT));
+    reportUnauthorized(requestEpoch);
   }
 
   if (!response.ok) {

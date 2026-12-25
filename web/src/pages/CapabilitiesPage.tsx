@@ -36,8 +36,6 @@ export function CapabilitiesPage() {
       fetchCapabilities(view, pageParam === null ? undefined : pageParam),
     initialPageParam: null as string | null,
     getNextPageParam: (last) => last.nextCursor,
-    retry: (count, caught) =>
-      !(caught instanceof ApiError && caught.status === 401) && count < 2,
   });
 
   const capabilities = capabilitiesQuery.data?.pages.flatMap((page) => page.items) ?? [];

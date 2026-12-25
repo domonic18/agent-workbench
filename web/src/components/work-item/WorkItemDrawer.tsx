@@ -33,8 +33,6 @@ export function WorkItemDrawer({ workItemId, onClose, onOpenTask }: WorkItemDraw
   const detail = useQuery({
     queryKey: ["work-item", workItemId, "detail"],
     queryFn: () => fetchWorkItem(workItemId),
-    retry: (count, caught) =>
-      !(caught instanceof ApiError && caught.status === 401) && count < 2,
   });
   const agents = useQuery({ queryKey: ["agents"], queryFn: fetchAgents });
   const agentNames = useMemo(() => agentNameMap(agents.data ?? []), [agents.data]);

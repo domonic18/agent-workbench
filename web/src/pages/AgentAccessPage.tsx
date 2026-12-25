@@ -22,14 +22,10 @@ export function AgentAccessPage() {
   const kit = useQuery({
     queryKey: ["agent-kit"],
     queryFn: fetchAgentKit,
-    retry: (count, caught) =>
-      !(caught instanceof ApiError && caught.status === 401) && count < 2,
   });
   const agents = useQuery({
     queryKey: ["agents"],
     queryFn: fetchAgents,
-    retry: (count, caught) =>
-      !(caught instanceof ApiError && caught.status === 401) && count < 2,
   });
 
   // 未配置对外地址时按当前访问地址生成,保证片段至少在本机可用

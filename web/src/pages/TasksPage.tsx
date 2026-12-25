@@ -34,8 +34,6 @@ export function TasksPage() {
       fetchTasks({ ...query, ...(pageParam === null ? {} : { cursor: pageParam }) }),
     initialPageParam: null as string | null,
     getNextPageParam: (last) => last.nextCursor,
-    retry: (count, caught) =>
-      !(caught instanceof ApiError && caught.status === 401) && count < 2,
   });
   const agentsQuery = useQuery({ queryKey: ["agents"], queryFn: fetchAgents });
 

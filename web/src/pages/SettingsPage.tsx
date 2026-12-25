@@ -168,7 +168,6 @@ export function SettingsPage() {
   const query = useQuery({
     queryKey: ["settings"],
     queryFn: getSettings,
-    retry: (count, caught) => !(caught instanceof ApiError && caught.status === 401) && count < 2,
   });
 
   const [form, setForm] = useState<FormState>(EMPTY_FORM);

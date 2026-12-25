@@ -1,4 +1,4 @@
-import { lazy, useEffect } from "react";
+import { lazy } from "react";
 import { useQuery } from "@tanstack/react-query";
 import {
   BrowserRouter,
@@ -7,13 +7,13 @@ import {
   Route,
   Routes,
   useLocation,
-  useNavigate,
+  useSearchParams,
 } from "react-router";
-import { UNAUTHORIZED_EVENT } from "./api/client.js";
 import { bootstrapStatus } from "./api/bootstrap.js";
 import { AppShell } from "./components/layout/AppShell.js";
 import { ToastProvider } from "./components/ui/Toast.js";
 import { LoginPage } from "./pages/LoginPage.js";
+import { useAuthSnapshot } from "./stores/auth.js";
 
 /** 路由级懒加载:首屏只带导航与登录,总览/任务/详情按需加载(03 §8) */
 const OverviewPage = lazy(async () => {
@@ -81,27 +81,56 @@ const SettingsPage = lazy(async () => {
   return { default: module.SettingsPage };
 });
 
-/** 任意 API 401 统一回登录页,并记住原路径(03 §3) */
-function UnauthorizedRedirect() {
-  const navigate = useNavigate();
-  const location = useLocation();
-  const path = `${location.pathname}${location.search}`;
-
-  useEffect(() => {
-    const handleUnauthorized = (): void => {
-      if (location.pathname === "/login") {
-        return;
-      }
-      navigate(`/login?next=${encodeURIComponent(path)}`, { replace: true });
-    };
-    window.addEventListener(UNAUTHORIZED_EVENT, handleUnauthorized);
-    return () => window.removeEventListener(UNAUTHORIZED_EVENT, handleUnauthorized);
-  }, [navigate, location.pathname, path]);
-
-  return null;
+function safeNext(value: string | null): string {
+  if (value === null || !value.startsWith("/") || value.startsWith("//")) {
+    return "/overview";
+  }
+  return value;
 }
 
-/** 初始化未完成时强制进入 /setup;已就绪或仅探测(401)则放行(03 §4.0) */
+/** 认证探测未完成时的占位:不挂外壳、不发业务查询、不建实时连接 */
+function AuthPending() {
+  return (
+    <div className="min-h-screen flex items-center justify-center bg-background text-sm text-muted">
+      读取登录状态…
+    </div>
+  );
+}
+
+/** 受保护路由门(03 §3):认证状态唯一裁决,未登录/未初始化一律替换跳转 */
+function RequireAuth() {
+  const auth = useAuthSnapshot();
+  const location = useLocation();
+  if (auth.status === "unknown") {
+    return <AuthPending />;
+  }
+  if (auth.status === "unauthenticated") {
+    if (auth.setupRequired) {
+      return <Navigate to="/setup" replace />;
+    }
+    const next = `${location.pathname}${location.search}`;
+    return <Navigate to={`/login?next=${encodeURIComponent(next)}`} replace />;
+  }
+  return <Outlet />;
+}
+
+/** 登录页门:已登录不再显示登录页,直接落到 next;未初始化先去 /setup */
+function LoginRoute() {
+  const auth = useAuthSnapshot();
+  const [params] = useSearchParams();
+  if (auth.status === "unknown") {
+    return <AuthPending />;
+  }
+  if (auth.status === "authenticated") {
+    return <Navigate to={safeNext(params.get("next"))} replace />;
+  }
+  if (auth.setupRequired) {
+    return <Navigate to="/setup" replace />;
+  }
+  return <LoginPage />;
+}
+
+/** 已认证后才挂载:初始化未完成强制进入 /setup;其余异常不阻断导航(会话失效由 401 回报驱动) */
 function BootstrapGuard() {
   const location = useLocation();
   const query = useQuery({
@@ -113,7 +142,7 @@ function BootstrapGuard() {
     return <Outlet />;
   }
   if (query.error !== null) {
-    // 未认证(401)交 UnauthorizedRedirect 处理;其余异常不阻断导航
+    // 未认证(401)已由报告转回登录页;其余异常不阻断导航
     return <Outlet />;
   }
   if (query.data !== undefined && query.data.phase !== "ready" && location.pathname !== "/setup") {
@@ -126,32 +155,33 @@ export function App() {
   return (
     <BrowserRouter>
       <ToastProvider>
-        <UnauthorizedRedirect />
         <Routes>
-          <Route path="/login" element={<LoginPage />} />
+          <Route path="/login" element={<LoginRoute />} />
           <Route path="/setup" element={<SetupPage />} />
-          <Route element={<AppShell />}>
-            <Route element={<BootstrapGuard />}>
-              <Route path="/overview" element={<OverviewPage />} />
-              {/* 工作事项抽屉是任务屏的下钻,叠在任务列表之上 */}
-              <Route element={<TasksLayout />}>
-                <Route path="/tasks" element={null} />
-                <Route path="/tasks/:id" element={<TaskDrawerRoute />} />
-                <Route path="/work-items/:id" element={<WorkItemDrawerRoute />} />
+          <Route element={<RequireAuth />}>
+            <Route element={<AppShell />}>
+              <Route element={<BootstrapGuard />}>
+                <Route path="/overview" element={<OverviewPage />} />
+                {/* 工作事项抽屉是任务屏的下钻,叠在任务列表之上 */}
+                <Route element={<TasksLayout />}>
+                  <Route path="/tasks" element={null} />
+                  <Route path="/tasks/:id" element={<TaskDrawerRoute />} />
+                  <Route path="/work-items/:id" element={<WorkItemDrawerRoute />} />
+                </Route>
+                <Route path="/schedules" element={<SchedulesPage />} />
+                <Route path="/sessions" element={<SessionsPage />} />
+                <Route path="/sessions/:key" element={<SessionDetailPage />} />
+                <Route path="/delegation" element={<DelegationPage />} />
+                <Route path="/capabilities" element={<CapabilitiesPage />} />
+                <Route path="/onboarding" element={<OnboardingPage />} />
+                <Route path="/agent-guide" element={<AgentGuidePage />} />
+                <Route path="/agent-access" element={<AgentAccessPage />} />
+                <Route path="/settings" element={<SettingsPage />} />
+                <Route path="/knowledge" element={<KnowledgePage />}>
+                  <Route path=":id" element={<KnowledgeDetailRoute />} />
+                </Route>
+                <Route path="*" element={<Navigate to="/overview" replace />} />
               </Route>
-              <Route path="/schedules" element={<SchedulesPage />} />
-              <Route path="/sessions" element={<SessionsPage />} />
-              <Route path="/sessions/:key" element={<SessionDetailPage />} />
-              <Route path="/delegation" element={<DelegationPage />} />
-              <Route path="/capabilities" element={<CapabilitiesPage />} />
-              <Route path="/onboarding" element={<OnboardingPage />} />
-              <Route path="/agent-guide" element={<AgentGuidePage />} />
-              <Route path="/agent-access" element={<AgentAccessPage />} />
-              <Route path="/settings" element={<SettingsPage />} />
-              <Route path="/knowledge" element={<KnowledgePage />}>
-                <Route path=":id" element={<KnowledgeDetailRoute />} />
-              </Route>
-              <Route path="*" element={<Navigate to="/overview" replace />} />
             </Route>
           </Route>
         </Routes>
