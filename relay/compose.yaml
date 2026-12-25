@@ -1,0 +1,31 @@
+# 自建最小中继(ds-harness-remote apps/server 公开镜像,上游钉 0.6.12)。
+# 用法见 relay/README.md;变量从 relay/.env 读取,relay/.env 不入库。
+# 镜像内默认 DSH_SERVER_HOST=0.0.0.0、DSH_SERVER_PORT=8080、数据文件 /data/state.json;
+# 宿主侧绑定与端口用 RELAY_BIND_HOST / RELAY_PORT 控制,不要把 DSH_SERVER_HOST 写进容器 env。
+name: aw-relay
+
+services:
+  server:
+    image: ghcr.io/liguobao/ds-harness-remote/server:0.6.12
+    init: true
+    restart: unless-stopped
+    ports:
+      - "${RELAY_BIND_HOST:-127.0.0.1}:${RELAY_PORT:-8080}:8080"
+    environment:
+      DSH_SERVER_ACCOUNT: ${DSH_SERVER_ACCOUNT:?在 relay/.env 设置 DSH_SERVER_ACCOUNT}
+      DSH_SERVER_PASSWORD: ${DSH_SERVER_PASSWORD:?在 relay/.env 设置 DSH_SERVER_PASSWORD(至少 12 位)}
+      DSH_SERVER_PUBLIC_URL: ${DSH_SERVER_PUBLIC_URL:?在 relay/.env 设置 DSH_SERVER_PUBLIC_URL}
+      DSH_SERVER_TRUSTED_PROXY_IPS: ${DSH_SERVER_TRUSTED_PROXY_IPS:-}
+      DSH_SERVER_LOG_LEVEL: ${DSH_SERVER_LOG_LEVEL:-info}
+      DSH_SERVER_DEVICE_PAIRING_ENABLED: "${DSH_SERVER_DEVICE_PAIRING_ENABLED:-1}"
+      DSH_SERVER_P2P_ENABLED: "${DSH_SERVER_P2P_ENABLED:-0}"
+      DSH_SERVER_STUN_URLS: ${DSH_SERVER_STUN_URLS:-}
+      DSH_SERVER_TURN_URLS: ${DSH_SERVER_TURN_URLS:-}
+      DSH_SERVER_TURN_SECRET: ${DSH_SERVER_TURN_SECRET:-}
+      DSH_SERVER_TURN_USERNAME: ${DSH_SERVER_TURN_USERNAME:-}
+      DSH_SERVER_TURN_PASSWORD: ${DSH_SERVER_TURN_PASSWORD:-}
+    volumes:
+      - relay-data:/data
+
+volumes:
+  relay-data:

@@ -2,6 +2,7 @@
 .env
 .env.local
 .env.*.local
+relay/.env
 
 # 宿主机持久化数据:内容不入库,保留目录骨架
 workspace/*
@@ -27,6 +28,9 @@ coverage/
 
 # 装载冒烟用的独立 DSH_HOME(scripts/dev-dsh.sh 生成)
 .dsh-smoke/
+
+# 自建中继双实例验收用的隔离 DSH_HOME
+.dsh-relay/
 
 # 文生图原始产物(体积大,不入库)
 .pix-src/

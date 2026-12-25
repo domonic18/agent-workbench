@@ -5,22 +5,24 @@
 - **愿景**: 把散落在飞书群、黑板表格、本地脚本里的多 Agent 协作，收进一个可看、可控、可计量的工作台——人能看清 Agent 在干什么，系统能拦住它不该干的事，账上能算清花了多少。
 - **架构（2026-12-25 改判）**: 三段——**DSH 桌面端**（执行与 UI，宿主 `dsh 0.3.0-rc.4`）/ **我们的插件集**（`plugins/aw-plugin-*`，差异化能力）/ **自建中继**（账号 + 设备注册 + E2E 转发）。详见 [docs/arch/00-总体架构设计.md](docs/arch/00-总体架构设计.md)。
 - **关键约束**:
-  - 本分支 `feat/dsh-plugin-framework` **长期不合入 `main`**；`main` 冻结为维护模式（只修生产故障、不发新迁移）。回退锚点是 tag `pre-dsh-subtraction`，旧实现一律 `git show pre-dsh-subtraction:<path>` 取用，**不重新发明**。
-  - **生产零改动**：不部署、不发迁移、不动容器与在跑的采集器；本轮任何验证都在隔离环境里做。
+  - 集成分支是 `develop`，各阶段短分支 PR 回 `develop`，**长期不合入 `main`**；`main` 冻结为维护模式（只修生产故障、不发新迁移）。回退锚点是 tag `pre-dsh-subtraction`，旧实现一律 `git show pre-dsh-subtraction:<path>` 取用，**不重新发明**。
+  - **生产零改动**：不部署、不发迁移、不动容器与在跑的采集器；任何验证都在隔离环境里做。
   - **不 fork DSH 运行时、不 vendor 第三方运行时**（含 `ds-harness-remote`，其 patch 链带 react-native / werift）；dsh-Go 是 AGPL-3.0，只取机制与协议事实，不复制代码。
   - DSH 是 MIT、开发者预览（会 breaking change），`DeepSeek Harness` 是注册商标：包名 `aw-plugin-*`，不用其名称与 logo。
   - 宿主包（`@deepseek-ai/cordis`、`@deepseek-ai/dsh-tools` 等）在插件里只写 `peerDependencies`，由 DSH 运行时解析供给；根 `.npmrc` 关掉 `auto-install-peers`，避免仓库里出现第二套 cordis 实例。
   - `apiVersion v1alpha1` 是易变面：**对 DSH API 的直接调用只允许出现在 `plugins/*/src/dsh-compat.*`**；升级宿主是单独 PR + 装载冒烟。
   - **仓库是公开的**：文档与示例不写真实 IP、域名、主机名、端口与密钥；密钥只走 env，不入库、不进命令行与日志。
+  - 自建中继（`relay/`）用 `ghcr.io/liguobao/ds-harness-remote/server` 镜像 + npm 插件 `ds-harness-remote`，两者与 `scripts/relay-smoke.ts` 的 `CLIENT_VERSION` **统一钉 `0.6.12`**，升级单独 PR + 冒烟；`relay/.env` 不入库；改 `relay/` 或 `scripts/relay-smoke.*` 须跑 `make relay-smoke`（需要 Docker，不在 `make check` 内）。
 
 ## 2. 工程结构
 
 **⚠️ 执行任何任务前先读本文件；写插件前读 [docs/arch/01-插件开发约定.md](docs/arch/01-插件开发约定.md)。**
 
 - `plugins/aw-plugin-*/` 插件：双清单（`package.json` 的 `dsh.bundle.patch` + 根 `dsh-plugin.json`）、`cordis.patch.yml`、`index.js`、`src/`（业务）、`src/dsh-compat.*`（唯一直接调 DSH API）、`locale/{en,zh}.json`、`README.md`
-- `scripts/` 清单守卫 `check-plugin-manifest.ts`（+ 就近单测）、装载冒烟 `dev-dsh.sh`、备份 `backup.sh`
+- `relay/` 自建中继部署脚手架：`compose.yaml`（镜像钉版本、白名单 env、命名卷 `relay-data` → `/data/state.json`、宿主绑定 `RELAY_BIND_HOST`/`RELAY_PORT`）、`.env.example`、`dsh-remote.patch.yml`（DSH overlay 示例：按 id 覆盖整段 `config`，须重述字段）、`README.md`（运行手册）
+- `scripts/` 清单守卫 `check-plugin-manifest.ts`（+ 就近单测）、装载冒烟 `dev-dsh.sh`、中继冒烟 `relay-smoke.sh` + `relay-smoke.ts`（只用 Node 内置 fetch/crypto；凭据只走 env）、备份 `backup.sh`
 - `docs/` 现行文档（`arch/00`、`arch/01-插件开发约定`、`adr/0001`）+ 旧中心化方案的历史记录；`docs/plan/` 是本机过渡性文档，不入库
-- 工程入口：pnpm workspace（根包 + `plugins/*`）、TypeScript、ESLint、Vitest；命令统一走 `Makefile`，**`make check` 是唯一质量闸门**（typecheck + lint + test + 清单守卫 + DSH 装载冒烟，**不需要 PostgreSQL**）
+- 工程入口：pnpm workspace（根包 + `plugins/*`）、TypeScript、ESLint、Vitest；命令统一走 `Makefile`，**`make check` 是唯一质量闸门**（typecheck + lint + test + 清单守卫 + DSH 装载冒烟，**不需要 PostgreSQL / Docker**）；自建中继另有 `make relay-up` / `relay-down` / `relay-logs` / `relay-smoke`（CI 有独立 `relay-smoke` job）。
 
 ## 3. 通用编码规范与 AI 指令
 
@@ -32,6 +34,7 @@
 - 安全：外部输入边界校验；不引入命令注入、XSS、SQL 注入等 OWASP 风险。
 - 插件约定（细则见 docs/arch/01-插件开发约定.md）：双清单一致、`exports` 导出 `.` / `./package.json` / `./locale/*.json`、中英文 locale 齐且中文覆盖英文字段、`engines.dsh` 与根一致、包名以 `aw-plugin-` 开头且不含 `deepseek`；**声明 `dsh.client` 却无 `./client` 产物会被守卫判失败**（本轮不做 client 半边）。
 - 冒烟回路必须用**独立 `DSH_HOME`**（默认 `<repo>/.dsh-smoke`），**不碰本机 `~/.dsh`，也不用 `desktop` profile**；在 profile 里 `dsh plugin … add` **必须带 `-w`**（否则 pnpm 以 `ERR_PNPM_ADDING_TO_ROOT` 拒跑）；`--dump-config-schema` 在有 transform 回调时恒以 1 退出，**别拿它的退出码当判据**，要看条目 `status` 是否为 `error`。
+- 自建中继：容器内 `DSH_SERVER_HOST` 保持镜像默认 `0.0.0.0:8080`（**不要**写成 `127.0.0.1`，否则端口映射不可达），宿主绑定只走 `RELAY_BIND_HOST`/`RELAY_PORT`；`DSH_SERVER_PUBLIC_URL` 须与浏览器 origin 一致；数据是单进程状态文件（卷 `/data`），升级前停服备份；`relay-smoke` 用临时 compose 项目名/端口/口令/卷，不碰 `relay/.env` 与本机已跑项目。
 - 单元测试就近放在被测文件旁；测试不连数据库、不依赖网络。
 
 ### CodeReview（每轮迭代完成后必须执行）
@@ -46,7 +49,7 @@ Review 中发现的规范缺口回写本文件（事故驱动沉淀）。
 
 ## 4. 任务完成后协议
 
-1. 运行 `make check`（类型检查 + lint + 测试 + 清单守卫 + 装载冒烟）
+1. 运行 `make check`（类型检查 + lint + 测试 + 清单守卫 + 装载冒烟）；改动 `relay/` 或 `scripts/relay-smoke.*` 时另跑 `make relay-smoke`
 2. 每轮迭代完成后进行 CodeReview（按 §3），问题清零后收尾
 3. 行为变更同步本文件与 docs 对应章节
 4. 里程碑进展写入本机 `docs/plan/development-plan.md`（不入库）
