@@ -2,44 +2,28 @@
   "name": "agent-workbench",
   "version": "0.1.0",
   "private": true,
+  "description": "基于 DSH（DeepSeek Harness）的插件开发框架：把 agent-workbench 的差异化能力写成 DSH 插件",
   "type": "module",
   "engines": {
-    "node": ">=22",
-    "pnpm": ">=9.15.9"
+    "node": ">=24",
+    "pnpm": ">=9.15.9",
+    "dsh": "0.3.0-rc.4"
   },
   "packageManager": "pnpm@9.15.9",
   "scripts": {
-    "dev": "tsx watch src/server/main.ts",
-    "dev:web": "pnpm --filter @aw/web run dev",
-    "build": "rm -rf dist && tsc -p tsconfig.build.json && cp -R src/store/migrations-pg dist/store/migrations-pg && pnpm --filter @aw/web run build",
     "typecheck": "tsc --noEmit",
-    "typecheck:web": "pnpm --filter @aw/web run typecheck",
     "lint": "eslint .",
     "test": "vitest run",
-    "test:web": "pnpm --filter @aw/web run test",
-    "check": "pnpm run typecheck && pnpm run typecheck:web && pnpm run lint && pnpm run test && pnpm run test:web"
+    "manifest": "tsx scripts/check-plugin-manifest.ts",
+    "smoke": "sh scripts/dev-dsh.sh"
   },
   "devDependencies": {
     "@eslint/js": "10.0.1",
-    "@types/node": "22.20.5",
-    "@types/pg": "8.11.0",
-    "@types/ws": "8.18.1",
+    "@types/node": "24.19.5",
     "eslint": "10.13.0",
-    "sharp": "0.35.5",
     "tsx": "4.23.15",
     "typescript": "6.0.3",
     "typescript-eslint": "8.72.1",
-    "vite": "8.3.5",
     "vitest": "5.0.5"
-  },
-  "dependencies": {
-    "@ag-ui/core": "1.0.5",
-    "@larksuiteoapi/node-sdk": "1.76.0",
-    "@modelcontextprotocol/sdk": "1.32.2",
-    "fastify": "5.12.7",
-    "pg": "8.13.1",
-    "smol-toml": "1.9.1",
-    "ws": "8.22.0",
-    "zod": "4.6.7"
   }
 }
