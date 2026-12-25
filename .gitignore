@@ -1,4 +1,4 @@
-# 环境变量与密钥(只提交 .env.example)
+# 环境变量与密钥(不入库)
 .env
 .env.local
 .env.*.local
@@ -25,12 +25,11 @@ coverage/
 *.tsbuildinfo
 .eslintcache
 
-# 单实例锁(运行时产物,内含本机主机名与 IP,不入库)
-console.lock
+# 装载冒烟用的独立 DSH_HOME(scripts/dev-dsh.sh 生成)
+.dsh-smoke/
 
-# Teleport spike 生成的 CA/证书/身份,只在本机跑
-docker/spike/pki/
-docker/spike/out/
+# 文生图原始产物(体积大,不入库)
+.pix-src/
 
 # 浏览器自动化产物(Playwright MCP)
 .playwright-mcp/
@@ -55,13 +54,3 @@ docs/arch/diagrams/*.delivery.json
 # 计划区是过渡性文档(开发计划/任务清单/验收记录/资源清单),只留本机不入库(2026-11-29 裁决)
 # 终态结论仍在 arch/ 与 requirement/ 入库;真实基础设施值随之只留本机
 docs/plan/
-
-# compose 插值密钥(2026-11-03 重基线)
-docker/.env
-
-# A2A 真机实测接入包:含 Agent Bearer 与一次性令牌,不入库
-e2e/a2a-real/out/
-e2e/a2a-real/.console-password
-
-# 文生图原始产物(体积大,不入库;处理后的成品在 web/public/pix)
-.pix-src/

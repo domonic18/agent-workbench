@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "Hello tool",
+    "description": "Registers the aw_hello tool, used to verify that the plugin loads."
+  }
+}
