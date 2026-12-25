@@ -6,7 +6,7 @@ import {
   type HostedAcpPresetSpec,
 } from "../../src/shared/hosted-backends.js";
 
-export const COLLECTOR_VERSION = "0.8.0";
+export const COLLECTOR_VERSION = "0.9.0";
 
 export type BackfillMode = "none" | "all";
 
