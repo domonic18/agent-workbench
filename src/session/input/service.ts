@@ -2,14 +2,15 @@
  * 会话输入路径（arch/08 §6）。
  *
  * 两个面走**同一条链**，只有入口不同：飞书消息与 Web 输入都过判定链、都落审计。
- * Web 不是后门。注入的落点按会话形态分两路：
+ * Web 不是后门。注入的落点按会话形态分路：
  * - **托管形态**：经 CWIP 网关注入上游（replyCtx 对齐轮次）。
+ * - **宿主形态**：落 `session_injection`，由 Agent 所在机器的 aw-node 拉取后交给
+ *   本机后端 CLI 进程——控制台不直连任何执行机。
  * - **镜像形态**（arch/08 镜像节）：落 `session_injection`，由 Agent 所在机器的
- *   aw-node 拉取后调本机 cc-connect 的 webhook——控制台不直连任何执行机；
+ *   aw-node 拉取后调本机 cc-connect 的 webhook；
  *   答复在飞书群里产生，再被镜像回来续写同一轮。
  */
 import type { ResumeEntry } from "@ag-ui/core";
-import type { SessionOrigin } from "../../shared/constants.js";
 import { MACHINE_HEARTBEAT } from "../../shared/constants.js";
 import { findAgentById } from "../../store/repositories/agent.js";
 import {
@@ -17,7 +18,6 @@ import {
   type AgentConversation,
 } from "../../store/repositories/agent-conversation.js";
 import { findMachineById } from "../../store/repositories/machine.js";
-import { createSessionInjection } from "../../store/repositories/session-injection.js";
 import {
   findSessionConversation,
   touchSessionConversation,
@@ -27,18 +27,53 @@ import { parseSessionKey, platformSegment, WEB_USER_ID, webScope, webSessionKey 
 import {
   MAX_CONTENT_LENGTH,
   PERM_ACTION,
-  type SessionInputError,
   type SessionInputErrorCode,
   type SessionInputOptions,
   type SessionInputService,
 } from "./contracts.js";
+import {
+  injectDecisionViaHosted,
+  injectViaHosted,
+  injectViaMirror,
+  rejection,
+  type DeliveryDeps,
+} from "./delivery.js";
 
 type CheckFailure = { ok: false; error: string; code: SessionInputErrorCode };
 
+function offlineError(surface: ConversationSurface): string {
+  return surface === "managed" ? "Agent 未连入会话网关" : "该 Agent 所在机器的 aw-node 心跳异常";
+}
+
+/** 会话形态：经典（未开启）/ 托管（CWIP 网关）/ 宿主（aw-node 起后端 CLI）/ 镜像（旁路观察飞书会话） */
+export type ConversationSurface = "classic" | "managed" | "hosted" | "mirror";
+
+/** 由会话形态记录推导展示面的形态（未落形态记录按经典） */
+export function conversationSurface(
+  conversation: Pick<AgentConversation, "mode" | "mirrorEnabled"> | undefined,
+): ConversationSurface {
+  if (conversation === undefined) {
+    return "classic";
+  }
+  if (conversation.mode === "managed") {
+    return "managed";
+  }
+  if (conversation.mode === "hosted") {
+    return "hosted";
+  }
+  return conversation.mirrorEnabled ? "mirror" : "classic";
+}
+
 export function createSessionInputService(options: SessionInputOptions): SessionInputService {
   const { db, bus, upstream } = options;
-  const mirror = options.mirror;
   const now = options.now ?? Date.now;
+  const delivery: DeliveryDeps = {
+    db,
+    bus,
+    mirror: options.mirror,
+    hosted: options.hosted,
+    now,
+  };
 
   async function resolveBinding(
     streamKey: string,
@@ -83,17 +118,17 @@ export function createSessionInputService(options: SessionInputOptions): Session
       return { ok: false, error: "Agent 未处于 active 状态", code: "AGENT_NOT_ACTIVE" };
     }
     const conversation = await findAgentConversation(db, agentId);
-    if (conversation === undefined || (conversation.mode !== "managed" && conversation.mirrorEnabled !== true)) {
+    if (conversation === undefined || conversationSurface(conversation) === "classic") {
       return {
         ok: false,
-        error: "该 Agent 未开启控制台会话（托管或镜像），不能从控制台输入",
+        error: "该 Agent 未开启控制台会话（托管、宿主或镜像），不能从控制台输入",
         code: "NOT_MANAGED",
       };
     }
     return { ok: true, conversation };
   }
 
-  /** 镜像形态的在线判定：Agent 所在机器的 aw-node 心跳正常 */
+  /** 镜像 / 宿主形态的在线判定：Agent 所在机器的 aw-node 心跳正常 */
   async function machineAlive(agentId: string): Promise<boolean> {
     const agent = await findAgentById(db, agentId);
     if (agent?.machineId === null || agent?.machineId === undefined) {
@@ -106,24 +141,22 @@ export function createSessionInputService(options: SessionInputOptions): Session
     return now() - machine.lastSeenAt <= MACHINE_HEARTBEAT.timeoutMs;
   }
 
-  function rejection(error: string, code: SessionInputErrorCode, missing?: string[]): SessionInputError {
-    return { ok: false, error, code, ...(missing === undefined ? {} : { missing }) };
+  /** 在线判定按形态分两路：托管看网关连接，宿主 / 镜像看机器心跳 */
+  async function surfaceConnected(surface: ConversationSurface, agentId: string): Promise<boolean> {
+    return surface === "managed" ? upstream.isConnected(agentId) : machineAlive(agentId);
   }
 
   return {
     async agentConnected(agentId) {
-      const conversation = await findAgentConversation(db, agentId);
-      if (conversation?.mirrorEnabled === true && conversation.mode !== "managed") {
-        return machineAlive(agentId);
-      }
-      return upstream.isConnected(agentId);
+      const surface = conversationSurface(await findAgentConversation(db, agentId));
+      return surfaceConnected(surface, agentId);
     },
     async createWebSession(agentId) {
       const checked = await checkAgent(agentId);
       if (!checked.ok) {
         return { ok: false, error: checked.error, code: checked.code };
       }
-      if (checked.conversation.mode !== "managed") {
+      if (conversationSurface(checked.conversation) === "mirror") {
         // 镜像形态的会话由飞书侧自然产生（aw-node 上报时发现即建绑定），控制台不新建
         return {
           ok: false,
@@ -163,17 +196,10 @@ export function createSessionInputService(options: SessionInputOptions): Session
       if (!checked.ok) {
         return { ok: false, error: checked.error, code: checked.code };
       }
-      // 在线判定按形态分两路：镜像看机器心跳，托管看网关连接
-      const isMirror = checked.conversation.mirrorEnabled === true && checked.conversation.mode !== "managed";
-      const connected = isMirror
-        ? await machineAlive(binding.agentId)
-        : upstream.isConnected(binding.agentId);
-      if (!connected) {
-        return {
-          ok: false,
-          error: isMirror ? "该 Agent 所在机器的 aw-node 心跳异常" : "Agent 未连入会话网关",
-          code: "AGENT_OFFLINE",
-        };
+      // 在线判定按形态分路：托管看网关连接，宿主 / 镜像看机器心跳
+      const surface = conversationSurface(checked.conversation);
+      if (!(await surfaceConnected(surface, binding.agentId))) {
+        return { ok: false, error: offlineError(surface), code: "AGENT_OFFLINE" };
       }
       const started = await bus.startRun({
         streamKey: input.streamKey,
@@ -185,8 +211,27 @@ export function createSessionInputService(options: SessionInputOptions): Session
       if (!started.ok) {
         return rejection(started.error, "PENDING_INTERRUPT", started.missing);
       }
-      if (isMirror) {
-        return injectViaMirror(input, binding, started.runId, started.replyCtx, content);
+      if (surface === "hosted") {
+        const ccProject = checked.conversation.ccProject || binding.ccProject;
+        return injectViaHosted(
+          delivery,
+          input.streamKey,
+          binding.agentId,
+          ccProject,
+          started.runId,
+          started.replyCtx,
+          content,
+        );
+      }
+      if (surface === "mirror") {
+        return injectViaMirror(
+          delivery,
+          input.streamKey,
+          binding,
+          started.runId,
+          started.replyCtx,
+          content,
+        );
       }
       const injected = upstream.injectMessage({
         agentId: binding.agentId,
@@ -227,8 +272,9 @@ export function createSessionInputService(options: SessionInputOptions): Session
       if (!checked.ok) {
         return { ok: false, error: checked.error, code: checked.code };
       }
-      if (!upstream.isConnected(binding.agentId)) {
-        return rejection("Agent 未连入会话网关", "AGENT_OFFLINE");
+      const surface = conversationSurface(checked.conversation);
+      if (!(await surfaceConnected(surface, binding.agentId))) {
+        return rejection(offlineError(surface), "AGENT_OFFLINE");
       }
       const entries: ResumeEntry[] = pending.map((item) =>
         item.id === target.id
@@ -257,6 +303,18 @@ export function createSessionInputService(options: SessionInputOptions): Session
       if (!started.ok) {
         return rejection(started.error, "PENDING_INTERRUPT", started.missing);
       }
+      if (surface === "hosted") {
+        const ccProject = checked.conversation.ccProject || binding.ccProject;
+        return injectDecisionViaHosted(delivery, {
+          streamKey: input.streamKey,
+          agentId: binding.agentId,
+          runId: started.runId,
+          replyCtx: started.replyCtx,
+          interruptId: input.interruptId,
+          decision: input.decision,
+          ccProject,
+        });
+      }
       const action = PERM_ACTION[input.decision];
       const injected = upstream.sendCardAction({
         agentId: binding.agentId,
@@ -277,32 +335,4 @@ export function createSessionInputService(options: SessionInputOptions): Session
       };
     },
   };
-
-  /** 镜像形态的注入：登记注入轮（镜像看到它的 user 条目不重开），再落注入队列 */
-  async function injectViaMirror(
-    input: { streamKey: string; origin: SessionOrigin; actor?: string | undefined },
-    binding: { agentId: string; ccProject: string },
-    runId: string,
-    replyCtx: string,
-    content: string,
-  ): Promise<SessionInputError | { ok: true; runId: string; replyCtx: string; streamKey: string }> {
-    if (mirror === undefined) {
-      // 无镜像装配（测试/降级部署）：开轮后没有续写方，按未接受收口
-      bus.markTruncated(input.streamKey, runId);
-      return rejection("镜像链路未装配", "UPSTREAM_REJECTED");
-    }
-    mirror.beginInjectedTurn(input.streamKey, runId);
-    await createSessionInjection(db, {
-      streamKey: input.streamKey,
-      agentId: binding.agentId,
-      runId,
-      content,
-      ccProject: binding.ccProject,
-      // 镜像会话的流键就是 cc-connect 的会话键（arch/08 镜像节）
-      ccSessionKey: input.streamKey,
-      now: now(),
-    });
-    await touchSessionConversation(db, input.streamKey, now());
-    return { ok: true, runId, replyCtx, streamKey: input.streamKey };
-  }
 }

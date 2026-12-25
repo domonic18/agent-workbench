@@ -76,7 +76,7 @@ export function SessionsPage() {
             empty={
               <EmptyState
                 title="还没有会话"
-                description="新建一条会话，或在飞书里给开启镜像的 Agent 发一条消息——飞书侧的会话会自动出现在这里"
+                description="新建一条会话，或在飞书里给开启镜像或托管/宿主形态的 Agent 发一条消息——飞书侧的会话会自动出现在这里"
               />
             }
             columns={[
@@ -185,7 +185,7 @@ function CreateSessionDialog({ agents, busy, onCancel, onSubmit }: CreateSession
         </>
       }
     >
-      <Field label="Agent" htmlFor="session-agent" hint="只有开启托管会话的 Agent 能接控制台的输入">
+      <Field label="Agent" htmlFor="session-agent" hint="只有开启托管或宿主会话的 Agent 能接控制台的输入">
         <Select
           id="session-agent"
           value={agentId}

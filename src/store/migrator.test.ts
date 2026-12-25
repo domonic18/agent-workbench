@@ -91,6 +91,7 @@ describe("runMigrations", () => {
       { version: 24, name: "session_event" },
       { version: 25, name: "agent_conversation" },
       { version: 26, name: "session_mirror" },
+      { version: 27, name: "agent_hosted_backend" },
     ]);
     await db.close();
   });

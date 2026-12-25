@@ -31,6 +31,7 @@ export interface MapContext {
 /** 本轮收尾信号：终态事件由总线按此落 */
 export type Terminal =
   | { outcome: "success" }
+  | { outcome: "cancelled" }
   | { outcome: "interrupt"; interrupts: Interrupt[] };
 
 export interface MapResult {
@@ -57,7 +58,7 @@ export function activityMessageId(ctx: MapContext): string {
  */
 export function allocateMessageId(
   state: MapState,
-  prefix: "msg" | "rsn" = "msg",
+  prefix: "msg" | "rsn" | "tool" = "msg",
 ): { state: MapState; messageId: string } {
   return {
     state: { ...state, nextMessageId: state.nextMessageId + 1 },

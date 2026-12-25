@@ -48,6 +48,7 @@ export const session = {
   origin: "web" as const,
   chatId: null,
   updatedAt: 1,
+  surface: "managed" as const,
 };
 
 export const runStarted = {

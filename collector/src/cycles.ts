@@ -27,6 +27,8 @@ export interface DiscoveryCycleDeps {
   ccConnectDir: string;
   /** 当前时刻;测试可注入 */
   now?: () => number;
+  /** 本机已探测到的宿主后端标识(随发现一起上报,供控制台探测可用性) */
+  backendsOf?: () => string[];
 }
 
 export interface DiscoveryCycle {
@@ -53,6 +55,10 @@ export function createDiscoveryCycle(deps: DiscoveryCycleDeps): DiscoveryCycle {
       now: (deps.now ?? Date.now)(),
       timezone: Intl.DateTimeFormat().resolvedOptions().timeZone,
     });
+    const backends = deps.backendsOf?.();
+    if (backends !== undefined) {
+      report.backends = backends;
+    }
     const feishuCredentials = scanned.feishuCredentials;
     // 飞书 bot 名只作为展示字段补充,取不到就保留项目名,不阻断发现上报
     await Promise.all(

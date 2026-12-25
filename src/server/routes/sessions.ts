@@ -10,8 +10,13 @@ import { z } from "zod";
 import type { AttachmentStore } from "../../session/mirror/attachments.js";
 import type { SessionBus } from "../../session/bus/service.js";
 import type { SessionInputService } from "../../session/input/contracts.js";
+import { conversationSurface } from "../../session/input/service.js";
 import { CONSOLE_ADMIN } from "../../shared/constants.js";
 import type { Db } from "../../store/database.js";
+import {
+  findAgentConversation,
+  listAgentConversations,
+} from "../../store/repositories/agent-conversation.js";
 import {
   findIdempotencyResource,
   saveIdempotencyResource,
@@ -63,6 +68,9 @@ export function registerSessionRoutes(app: FastifyInstance, options: SessionRout
       ...(query.agentId === undefined ? {} : { agentId: query.agentId }),
     });
     const pending = await bus.pendingInterruptCounts(rows.map((row) => row.streamKey));
+    const conversations = new Map(
+      (await listAgentConversations(db)).map((item) => [item.agentId, item]),
+    );
     return {
       items: await Promise.all(
         rows.map(async (row) => ({
@@ -71,6 +79,7 @@ export function registerSessionRoutes(app: FastifyInstance, options: SessionRout
           origin: row.origin,
           chatId: row.chatId,
           updatedAt: row.updatedAt,
+          surface: conversationSurface(conversations.get(row.agentId)),
           running: bus.latestRunStatus(row.streamKey) === "running",
           pendingInterrupts: pending.get(row.streamKey) ?? 0,
           connected: await input.agentConnected(row.agentId),
@@ -112,6 +121,7 @@ export function registerSessionRoutes(app: FastifyInstance, options: SessionRout
         origin: binding.origin,
         chatId: binding.chatId,
         updatedAt: binding.updatedAt,
+        surface: conversationSurface(await findAgentConversation(db, binding.agentId)),
       },
       events,
     };

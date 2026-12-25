@@ -64,6 +64,8 @@ export interface DiscoveryReport {
   projects: DiscoveryProjectReport[];
   /** 本机 cc-connect 的定时任务快照;整包覆盖,缺省即为空 */
   schedules?: ScheduleReport[] | undefined;
+  /** 本机已探测到的宿主后端标识(claude / codex / acp:<preset>);整包覆盖,缺省即为空 */
+  backends?: string[] | undefined;
 }
 
 /** POST /api/aw-node/config 响应中的单个 Agent 配置 */

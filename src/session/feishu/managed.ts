@@ -1,9 +1,13 @@
 /**
- * 托管 Agent 的飞书入口（arch/08 §5.1）。
+ * 托管 Agent 的飞书入口（arch/08 §5.1）——同时服务托管（managed）与宿主（hosted）两种形态。
  *
  * 托管形态下 cc-connect 的 `platforms` 从 `feishu` 换成 `cloud_web`，Agent 的飞书
  * 应用就没人连了——控制台接管：一条长连接一个 Agent，飞书消息走会话输入的**同一
  * 判定链**，待批卡片按钮回调走 `submitDecision`。
+ *
+ * 宿主机形态同理：Agent 由本机 aw-node 起后端 CLI 进程，飞书入口仍由控制台接管，
+ * 判定链按 `agent_conversation.mode` 分流注入落点（`managed` → CWIP 网关，
+ * `hosted` → `session_injection`）。
  *
  * 本模块只依赖窄接口（连接器），飞书 SDK 在 `src/adapters/feishu/`；判定链在
  * `src/session/input/`，不在这里重写。
@@ -218,7 +222,10 @@ export function createManagedFeishuHub(options: ManagedFeishuHubOptions): Manage
 
   async function sync(): Promise<void> {
     const conversations = await listAgentConversations(db);
-    const managed = conversations.filter((item) => item.mode === "managed");
+    // 托管与宿主两种形态都由控制台接管飞书入口（凭据与回调规则一致）
+    const managed = conversations.filter(
+      (item) => item.mode === "managed" || item.mode === "hosted",
+    );
     const wanted = new Set(managed.map((item) => item.agentId));
 
     // 不再托管的：断连接

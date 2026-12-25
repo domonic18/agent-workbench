@@ -7,6 +7,7 @@ import {
   normalizeIngestUrl,
   parseBackfill,
   parseExtraProjects,
+  parseHostedAcpConfig,
 } from "./config.js";
 
 describe("采集器配置", () => {
@@ -77,6 +78,7 @@ describe("采集器配置", () => {
     expect(defaults.sessionTimeoutMs).toBe(30 * 60_000);
     expect(defaults.dispatchModel).toBeNull();
     expect(defaults.dispatchClaude).toBeNull();
+    expect(defaults.hostCodex).toBeNull();
 
     const off = loadConfig({ env: { ...base, AW_DISPATCH_MS: "0" } });
     expect(off.dispatchMs).toBe(0);
@@ -88,12 +90,14 @@ describe("采集器配置", () => {
         AW_SESSION_TIMEOUT_MS: "600000",
         AW_DISPATCH_MODEL: "claude-sonnet-4-6",
         AW_DISPATCH_CLAUDE: "/opt/homebrew/bin/claude",
+        AW_HOST_CODEX: "/opt/homebrew/bin/codex",
       },
     });
     expect(tuned.dispatchMs).toBe(5_000);
     expect(tuned.sessionTimeoutMs).toBe(600_000);
     expect(tuned.dispatchModel).toBe("claude-sonnet-4-6");
     expect(tuned.dispatchClaude).toBe("/opt/homebrew/bin/claude");
+    expect(tuned.hostCodex).toBe("/opt/homebrew/bin/codex");
   });
 
   it("调度数值越界报错", () => {
@@ -102,6 +106,41 @@ describe("采集器配置", () => {
     expect(() =>
       loadConfig({ env: { ...base, AW_SESSION_TIMEOUT_MS: "1000" } }),
     ).toThrow(/AW_SESSION_TIMEOUT_MS/);
+  });
+
+  it("AW_HOST_ACP:合法数组归一化,非数组/坏 JSON 直接报错", () => {
+    expect(parseHostedAcpConfig(undefined)).toEqual([]);
+    expect(parseHostedAcpConfig("  ")).toEqual([]);
+    expect(
+      parseHostedAcpConfig(
+        JSON.stringify([
+          { key: "gemini", command: " /opt/bin/gemini ", args: ["--experimental-acp"] },
+          { key: "custom", label: "自定义", command: "my-acp" },
+          { key: "Bad Key", command: "x" },
+          { key: "nocmd" },
+        ]),
+      ),
+    ).toEqual([
+      {
+        key: "gemini",
+        label: "gemini (ACP)",
+        command: "/opt/bin/gemini",
+        args: ["--experimental-acp"],
+      },
+      { key: "custom", label: "自定义", command: "my-acp", args: [] },
+    ]);
+    expect(() => parseHostedAcpConfig("{bad")).toThrow(/AW_HOST_ACP/);
+    expect(() => parseHostedAcpConfig('{"key":"x"}')).toThrow(/AW_HOST_ACP/);
+    const config = loadConfig({
+      env: {
+        AW_COLLECTOR_ID: "m1",
+        AW_COLLECTOR_SECRET: "s",
+        AW_HOST_ACP: JSON.stringify([{ key: "pi", command: "/opt/bin/pi-acp" }]),
+      },
+    });
+    expect(config.hostAcp).toEqual([
+      { key: "pi", label: "pi (ACP)", command: "/opt/bin/pi-acp", args: [] },
+    ]);
   });
 
   it("AW_EXTRA_PROJECTS:逗号分隔 name=/绝对路径,未设置默认空", () => {

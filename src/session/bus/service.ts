@@ -18,19 +18,24 @@ import {
   type SessionEventRow,
 } from "../../store/repositories/session-event.js";
 import type { CwipEvent } from "../cwip/events.js";
-import { frameKey } from "./frame-key.js";
+import type { HostedRunState } from "../hosted/map.js";
+import {
+  appendFramesToRun,
+  closeRunOnState,
+  ingestCwipEvent,
+  ingestHostedBatch,
+  truncateRunsOfAgent as truncateAgentRuns,
+  type BusIngestContext,
+  type HostedBatchInput,
+} from "./ingest.js";
 import {
   checkResumeCoverage,
   derivePendingInterrupts,
   type PendingInterrupt,
 } from "./interrupts.js";
 import { allocateMessageId } from "./map-state.js";
-import { mapCwipEvent } from "./map.js";
 import {
   createStreamState,
-  replyCtxOf,
-  resolveRun,
-  runFinishedEvent,
   runStartedEvent,
   type BusRun,
   type StreamState,
@@ -67,15 +72,27 @@ export type StartRunResult =
 export class SessionBus {
   private readonly db: Db;
   private readonly now: () => number;
+  private readonly log: SubscriberLogger;
   private readonly streams = new Map<string, StreamState>();
+  /** 宿主形态每轮还开着的映射段（按 runId 索引） */
+  private readonly hostedStates = new Map<string, HostedRunState>();
   private readonly subscribers: EventSubscribers;
+  private readonly ingestCtx: BusIngestContext;
   /** 串行队列：落库顺序必须与上游帧顺序一致，否则流里的事件次序就乱了 */
   private tail: Promise<unknown> = Promise.resolve();
 
   constructor(options: SessionBusOptions) {
     this.db = options.db;
     this.now = options.now ?? Date.now;
-    this.subscribers = new EventSubscribers(options.log ?? { warn: () => undefined });
+    this.log = options.log ?? { warn: () => undefined };
+    this.subscribers = new EventSubscribers(this.log);
+    this.ingestCtx = {
+      streams: this.streams,
+      hostedStates: this.hostedStates,
+      getState: (streamKey) => this.streamState(streamKey),
+      append: (state, dedupeKey, events) => this.append(state, dedupeKey, events),
+      log: this.log,
+    };
   }
 
   /** 排队执行：保证同一批事件的落库顺序与调用顺序一致 */
@@ -144,7 +161,7 @@ export class SessionBus {
 
   /** 收一条 CWIP 入站事件 */
   async ingest(event: CwipEvent): Promise<void> {
-    return this.enqueue(() => this.ingestNow(event));
+    return this.enqueue(() => ingestCwipEvent(this.ingestCtx, event));
   }
 
   /**
@@ -160,73 +177,31 @@ export class SessionBus {
     dedupeKey: string;
     agentId?: string;
   }): Promise<{ duplicate: boolean }> {
-    return this.enqueue(async () => {
+    return this.enqueue(() => {
       const state = this.streamState(input.streamKey);
-      let run = state.runs.get(input.runId);
-      if (run === undefined) {
-        // 装配器重启后内存里没有这轮：登记一条占位，状态列与续传口径才对得上
-        run = {
-          runId: input.runId,
-          streamKey: input.streamKey,
-          replyCtx: "",
-          status: "open",
-          ...(input.agentId === undefined ? {} : { agentId: input.agentId }),
-        };
-        state.runs.set(run.runId, run);
-      }
-      const result = await this.append(state, input.dedupeKey, input.frames);
-      return result;
+      return appendFramesToRun(this.ingestCtx, state, input);
     });
   }
 
   /** 关一轮（镜像装配用）：落 RUN_FINISHED(success) 并把轮次标记收尾 */
   async closeRun(streamKey: string, runId: string): Promise<void> {
-    return this.enqueue(async () => {
+    return this.enqueue(() => {
       const state = this.streamState(streamKey);
-      const run = state.runs.get(runId);
-      if (run === undefined || run.status !== "open") {
-        return;
-      }
-      run.status = "finished";
-      await this.append(state, `mirror:close:${runId}`, [runFinishedEvent(run, { outcome: "success" })]);
+      return closeRunOnState(this.ingestCtx, state, runId);
     });
   }
 
-  private async ingestNow(event: CwipEvent): Promise<void> {
-    if (event.kind === "disconnected") {
-      this.truncateRunsOfAgent(event.agentId);
-      return;
-    }
-    if (event.kind === "registered" || event.kind === "capabilities_changed") {
-      return;
-    }
-    if (!("sessionKey" in event)) {
-      return;
-    }
-    const state = this.streamState(event.sessionKey);
-    const replyCtx = replyCtxOf(state, event);
-    const resolved = resolveRun(state, event, replyCtx);
-    if (resolved === undefined) {
-      return;
-    }
-    const { run, justOpened } = resolved;
-
-    const mapped = mapCwipEvent(state.map, event, {
-      streamKey: state.streamKey,
-      runId: run.runId,
+  /**
+   * 宿主形态的帧入口（aw-node 上报的归一化事件 → AG-UI 落库）。
+   *
+   * 串行排队后交给 `ingest.ts`：按 `host:<run_id>:<seq>` 幂等；
+   * 已收尾（finished / truncated）的轮次再来的帧一律忽略。
+   */
+  async ingestHosted(input: HostedBatchInput): Promise<{ ingested: number; ignored: number }> {
+    return this.enqueue(() => {
+      const state = this.streamState(input.streamKey);
+      return ingestHostedBatch(this.ingestCtx, state, input.agentId, input.frames);
     });
-    state.map = mapped.state;
-
-    const batch: AgUiEvent[] = [];
-    if (justOpened) {
-      batch.push(runStartedEvent(run));
-    }
-    batch.push(...mapped.events);
-    if (mapped.terminal !== undefined && run.status === "open") {
-      run.status = "finished";
-      batch.push(runFinishedEvent(run, mapped.terminal));
-    }
-    await this.append(state, frameKey(event), batch);
   }
 
   /** 订阅一条流的落库事件（传输层据此推帧） */
@@ -301,7 +276,13 @@ export class SessionBus {
     const run = this.streams.get(streamKey)?.runs.get(runId);
     if (run !== undefined && run.status === "open") {
       run.status = "truncated";
+      this.hostedStates.delete(runId);
     }
+  }
+
+  /** 该 Agent 名下所有开着的轮次判截断（切换会话形态时清理在途） */
+  truncateRunsOfAgent(agentId: string): void {
+    truncateAgentRuns(this.ingestCtx, agentId);
   }
 
   private streamState(streamKey: string): StreamState {
@@ -351,16 +332,5 @@ export class SessionBus {
     }
     this.subscribers.emit(state.streamKey, rows);
     return { duplicate: false };
-  }
-
-  /** 上游断开：该 Agent 名下没有终态的轮次判定为截断，不补终态事件 */
-  private truncateRunsOfAgent(agentId: string): void {
-    for (const state of this.streams.values()) {
-      for (const run of state.runs.values()) {
-        if (run.agentId === agentId && run.status === "open") {
-          run.status = "truncated";
-        }
-      }
-    }
   }
 }

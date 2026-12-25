@@ -120,7 +120,9 @@ export function runFinishedEvent(run: BusRun, terminal: Terminal): AgUiEvent {
     outcome:
       terminal.outcome === "interrupt"
         ? { type: "interrupt", interrupts: terminal.interrupts }
-        : { type: "success" },
+        : terminal.outcome === "cancelled"
+          ? { type: "cancelled" }
+          : { type: "success" },
     metadata: { aw: { replyCtx: run.replyCtx } },
   };
 }

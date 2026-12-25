@@ -106,6 +106,24 @@ function fakeClient(
     async ackSessionInjection() {
       return { ok: true };
     },
+    async pullHosted() {
+      return { agents: [], items: [] };
+    },
+    async ackHosted() {
+      return { ok: true };
+    },
+    async postHostedEvents() {
+      return { ok: true, ingested: 0, ignored: 0 };
+    },
+    async postHostedStatus() {
+      return { ok: true };
+    },
+    async abortHostedRuns() {
+      return { ok: true };
+    },
+    async postHostedCatalog() {
+      return { ok: true };
+    },
   };
 }
 

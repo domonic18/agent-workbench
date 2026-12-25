@@ -3,9 +3,13 @@ import { openDatabase, type Db } from "../database.js";
 import { upsertSessionConversation } from "./session-conversation.js";
 import {
   createSessionInjection,
+  failPendingSessionInjections,
+  findSessionInjection,
+  listPendingHostedInjections,
   listPendingSessionInjections,
   settleSessionInjection,
 } from "./session-injection.js";
+import { upsertAgentConversation } from "./agent-conversation.js";
 
 describe("session_injection 仓储", () => {
   let db: Db;
@@ -75,5 +79,97 @@ describe("session_injection 仓储", () => {
     const failedId = await create("run_2", "第二问");
     const failed = await settleSessionInjection(db, { id: failedId, ok: false, error: "webhook 拒收", now: 7_000 });
     expect(failed).toMatchObject({ status: "failed", error: "webhook 拒收", sentAt: 7_000 });
+  });
+
+  it("宿主形态：kind / reply_ctx / interrupt_id / decision 落库，按 Agent 拉取并时序排序", async () => {
+    const hostedStream = "console:web-ag-1:admin";
+    await upsertSessionConversation(db, {
+      streamKey: hostedStream,
+      agentId: "ag-1",
+      platform: "console",
+      scope: "web-ag-1",
+      userId: "admin",
+      chatId: null,
+      origin: "web",
+      now: 1,
+    });
+    const message = await createSessionInjection(db, {
+      streamKey: hostedStream,
+      agentId: "ag-1",
+      runId: "run_1",
+      content: "你好",
+      ccProject: "invest",
+      ccSessionKey: hostedStream,
+      kind: "message",
+      replyCtx: "rc_1",
+      now: 2_000,
+    });
+    const decision = await createSessionInjection(db, {
+      streamKey: hostedStream,
+      agentId: "ag-1",
+      runId: "run_2",
+      content: "",
+      ccProject: "invest",
+      ccSessionKey: hostedStream,
+      kind: "decision",
+      replyCtx: "rc_2",
+      interruptId: "run_2:req_1",
+      decision: "deny",
+      now: 1_000,
+    });
+    expect(message).toMatchObject({
+      kind: "message",
+      replyCtx: "rc_1",
+      interruptId: "",
+      decision: "",
+    });
+    expect(decision).toMatchObject({
+      kind: "decision",
+      replyCtx: "rc_2",
+      interruptId: "run_2:req_1",
+      decision: "deny",
+    });
+
+    const pending = await listPendingHostedInjections(db, { agentIds: ["ag-1"] });
+    expect(pending.map((row) => row.id)).toEqual([decision.id, message.id]);
+    expect(await listPendingHostedInjections(db, { agentIds: ["ag-other"] })).toEqual([]);
+    expect(await listPendingHostedInjections(db, { agentIds: [] })).toEqual([]);
+
+    await settleSessionInjection(db, { id: decision.id, ok: true, now: 3_000 });
+    expect(
+      (await listPendingHostedInjections(db, { agentIds: ["ag-1"] })).map((row) => row.id),
+    ).toEqual([message.id]);
+  });
+
+  it("宿主 Agent 的待注入不从镜像拉取路径漏出", async () => {
+    await upsertAgentConversation(db, {
+      agentId: "ag-1",
+      mode: "hosted",
+      ccProject: "invest",
+      ccPlatformName: "console",
+      backend: "claude",
+      enabledAt: 1,
+    });
+    const id = await create("run_1", "宿主消息");
+    expect(await listPendingSessionInjections(db, { projects: ["invest"] })).toEqual([]);
+    expect(
+      (await listPendingHostedInjections(db, { agentIds: ["ag-1"] })).map((row) => row.id),
+    ).toEqual([id]);
+  });
+
+  it("切换形态清理在途注入：pending 置 failed 并带原因", async () => {
+    const id = await create("run_1", "第一问");
+    const cleaned = await failPendingSessionInjections(db, {
+      agentId: "ag-1",
+      error: "会话形态已切换，在途注入作废",
+      now: 9_000,
+    });
+    expect(cleaned).toBe(1);
+    expect(await findSessionInjection(db, id)).toMatchObject({
+      status: "failed",
+      error: "会话形态已切换，在途注入作废",
+      sentAt: 9_000,
+    });
+    expect(await listPendingSessionInjections(db, { projects: ["invest"] })).toEqual([]);
   });
 });

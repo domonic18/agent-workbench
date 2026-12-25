@@ -77,6 +77,30 @@ class FakeClient implements ConsoleClient {
   async ackSessionInjection(): Promise<{ ok: boolean }> {
     return { ok: true };
   }
+
+  async pullHosted(): Promise<{ agents: never[]; items: never[] }> {
+    return { agents: [], items: [] };
+  }
+
+  async ackHosted(): Promise<{ ok: boolean }> {
+    return { ok: true };
+  }
+
+  async postHostedEvents(): Promise<{ ok: boolean; ingested: number; ignored: number }> {
+    return { ok: true, ingested: 0, ignored: 0 };
+  }
+
+  async postHostedStatus(): Promise<{ ok: boolean }> {
+    return { ok: true };
+  }
+
+  async abortHostedRuns(): Promise<{ ok: boolean }> {
+    return { ok: true };
+  }
+
+  async postHostedCatalog(): Promise<{ ok: boolean }> {
+    return { ok: true };
+  }
 }
 
 function configOf(stateDir: string, claudeDir: string, ccConnectDir: string): CollectorConfig {
@@ -98,6 +122,11 @@ function configOf(stateDir: string, claudeDir: string, ccConnectDir: string): Co
     discoveryMs: 300_000,
     configSyncMs: 60_000,
     dispatchMs: 0,
+    hostMs: 0,
+    hostIdleMs: 30 * 60_000,
+    hostClaude: null,
+    hostCodex: null,
+    hostAcp: [],
     mirrorMs: 0,
     sessionTimeoutMs: 30 * 60_000,
     dispatchModel: null,

@@ -265,4 +265,67 @@ describe("扇出到飞书", () => {
     expect(rows).toHaveLength(0);
     fanout.stop();
   });
+
+  it("宿主形态正文收尾照常投进群:帧无原帧,按会话形态认正文", async () => {
+    await upsertAgentConversation(db, {
+      agentId: "agt_a",
+      mode: "hosted",
+      ccProject: "proj",
+      ccPlatformName: "console",
+      backend: "claude",
+      enabledAt: 1,
+    });
+    const fanout = createFeishuFanout({ db, bus });
+    fanout.start();
+    // 后端答复整段 + 收轮:END 与 RUN_FINISHED 同属一帧
+    await bus.ingestHosted({
+      agentId: "agt_a",
+      streamKey: STREAM_KEY,
+      frames: [
+        { run_id: "run_h1", reply_ctx: "rc_1", seq: 0, event: { kind: "text_delta", text: "宿主答复" } },
+        { run_id: "run_h1", reply_ctx: "rc_1", seq: 1, event: { kind: "turn_outcome", outcome: "success" } },
+      ],
+    });
+    const rows = await waitOutbox(1);
+    expect(rows).toHaveLength(1);
+    const payload = JSON.parse(rows[0]!.payloadJson) as {
+      chatId: string;
+      text: string;
+      agentId?: string;
+    };
+    expect(payload.chatId).toBe("oc_chat");
+    expect(payload.text).toBe("宿主答复");
+    expect(payload.agentId).toBe("agt_a");
+    fanout.stop();
+  });
+
+  it("宿主形态待批投一张带按钮的卡片", async () => {
+    await upsertAgentConversation(db, {
+      agentId: "agt_a",
+      mode: "hosted",
+      ccProject: "proj",
+      ccPlatformName: "console",
+      backend: "claude",
+      enabledAt: 1,
+    });
+    const fanout = createFeishuFanout({ db, bus });
+    fanout.start();
+    await bus.ingestHosted({
+      agentId: "agt_a",
+      streamKey: STREAM_KEY,
+      frames: [
+        {
+          run_id: "run_h2",
+          reply_ctx: "rc_1",
+          seq: 0,
+          event: { kind: "approval_request", request_id: "req_1", title: "要执行 rm -rf 吗？" },
+        },
+      ],
+    });
+    const rows = await waitOutbox(1);
+    expect(rows).toHaveLength(1);
+    const payload = JSON.parse(rows[0]!.payloadJson) as { card?: unknown };
+    expect(JSON.stringify(payload.card)).toContain("run_h2:req_1");
+    fanout.stop();
+  });
 });

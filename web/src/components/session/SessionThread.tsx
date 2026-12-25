@@ -28,7 +28,8 @@ export function SessionThread() {
   const { session, running, connection, interrupts, send, decide, error, clearError } =
     useSession();
   const awaiting = interrupts.length > 0;
-  const mirror = session.origin === "feishu";
+  // 镜像识别看形态，不看来源：飞书起源的宿主/托管会话由控制台注入，不是镜像
+  const mirror = session.surface === "mirror";
 
   return (
     <div className="flex min-h-0 flex-1 flex-col gap-3">

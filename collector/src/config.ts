@@ -1,6 +1,10 @@
 import { mkdirSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
+import {
+  parseHostedAcpPresetSpecs,
+  type HostedAcpPresetSpec,
+} from "../../src/shared/hosted-backends.js";
 
 export const COLLECTOR_VERSION = "0.8.0";
 
@@ -35,6 +39,16 @@ export interface CollectorConfig {
   configSyncMs: number;
   /** 调度轮询间隔;0 表示关闭 A2A 自动唤醒 */
   dispatchMs: number;
+  /** 宿主会话轮询间隔;0 表示关闭宿主形态(aw-node 不拉取/不起后端 CLI) */
+  hostMs: number;
+  /** 宿主后端进程空闲回收阈值(毫秒) */
+  hostIdleMs: number;
+  /** 宿主后端 claude 可执行文件路径;空表示复用 dispatchClaude 或自动探测 */
+  hostClaude: string | null;
+  /** 宿主后端 codex 可执行文件路径;空表示自动探测 */
+  hostCodex: string | null;
+  /** AW_HOST_ACP 解析出的 ACP 预设覆盖/扩展;空走内置预设目录 */
+  hostAcp: HostedAcpPresetSpec[];
   /** 飞书会话镜像轮询间隔;0 表示关闭镜像(控制台不旁路观察 cc-connect 会话) */
   mirrorMs: number;
   /** 单次 headless 会话超时;超时后 SIGTERM 再 SIGKILL */
@@ -151,6 +165,23 @@ export function parseBackfill(raw: string | undefined): BackfillMode {
   throw new Error(`AW_BACKFILL 只支持 none / all,收到 ${raw}`);
 }
 
+/** AW_HOST_ACP:JSON 数组 [{key,label?,command,args?}];格式非法直接报错 */
+export function parseHostedAcpConfig(raw: string | undefined): HostedAcpPresetSpec[] {
+  if (raw === undefined || raw.trim() === "") {
+    return [];
+  }
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(raw);
+  } catch {
+    throw new Error("AW_HOST_ACP 必须是 JSON 数组");
+  }
+  if (!Array.isArray(parsed)) {
+    throw new Error("AW_HOST_ACP 必须是 JSON 数组");
+  }
+  return parseHostedAcpPresetSpecs(parsed);
+}
+
 export interface LoadConfigOptions {
   env?: ConfigEnv;
   requireAuth?: boolean;
@@ -179,6 +210,11 @@ export function loadConfig(options: LoadConfigOptions = {}): CollectorConfig {
     discoveryMs: readInt(env, "AW_DISCOVERY_MS", 5 * 60_1_000, 30_000, 60 * 60_1_000),
     configSyncMs: readInt(env, "AW_CONFIG_SYNC_MS", 60_000, 10_000, 60 * 60_1_000),
     dispatchMs: readInt(env, "AW_DISPATCH_MS", 30_000, 0, 60 * 60_000),
+    hostMs: readInt(env, "AW_HOST_MS", 2_000, 0, 60 * 60_000),
+    hostIdleMs: readInt(env, "AW_HOST_IDLE_MS", 30 * 60_000, 60_000, 24 * 60 * 60_000),
+    hostClaude: optionalText(env, "AW_HOST_CLAUDE"),
+    hostCodex: optionalText(env, "AW_HOST_CODEX"),
+    hostAcp: parseHostedAcpConfig(env.AW_HOST_ACP),
     mirrorMs: readInt(env, "AW_MIRROR_MS", 3_000, 0, 60 * 60_000),
     sessionTimeoutMs: readInt(env, "AW_SESSION_TIMEOUT_MS", 30 * 60_000, 60_000, 24 * 60 * 60_000),
     dispatchModel: optionalText(env, "AW_DISPATCH_MODEL"),

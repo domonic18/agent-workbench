@@ -9,6 +9,7 @@ import { touchHeartbeat } from "../../domain/bootstrap/heartbeat.js";
 import { IdentityError } from "../../domain/identity/errors.js";
 import { createIdentityService, type IdentityService } from "../../domain/identity/service.js";
 import { createRunService, type RunService } from "../../domain/run/service.js";
+import { HOSTED_BACKENDS_MAX } from "../../shared/hosted-backends.js";
 import type { Db } from "../../store/database.js";
 import type { MachineRecord } from "../../store/repositories/machine.js";
 import { requireMachineAuth } from "../middleware/machine-auth.js";
@@ -77,6 +78,8 @@ const discoverySchema = z.object({
     .max(200),
   /** 本机定时任务快照;缺省即为空(整包覆盖) */
   schedules: z.array(scheduleSchema).max(500).optional(),
+  /** 本机已探测到的宿主后端标识;缺省即为空 */
+  backends: z.array(z.string().trim().min(1).max(64)).max(HOSTED_BACKENDS_MAX).optional(),
 });
 
 const ackSchema = z.object({

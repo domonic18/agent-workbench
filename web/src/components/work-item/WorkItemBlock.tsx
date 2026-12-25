@@ -6,7 +6,7 @@ import {
   WORK_ITEM_STATUS_LABEL,
   WORK_ITEM_STATUS_TONE,
   WORK_ITEM_STAGE_LABEL,
-} from "../../shared/labels.js";
+} from "../../shared/work-item-labels.js";
 import { agentMentionLabel } from "../../shared/agent-label.js";
 import { Badge } from "../ui/Badge.js";
 import { JsonBlock, KeyValueList } from "./JsonBlock.js";

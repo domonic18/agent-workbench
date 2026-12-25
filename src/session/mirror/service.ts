@@ -195,7 +195,7 @@ export class SessionMirrorService {
     // 旁路观察只对开了镜像的 Agent 生效——aw-node 会推全部项目的会话，
     // 没开镜像的经典 Agent 不建绑定、不落事件（形态准入同判定链）
     const conversation = await findAgentConversation(this.db, agent.id);
-    if (conversation?.mirrorEnabled !== true) {
+    if (conversation?.mirrorEnabled !== true || conversation.mode === "hosted") {
       return undefined;
     }
     const parts = parseSessionKey(sessionKey);

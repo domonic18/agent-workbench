@@ -12,7 +12,7 @@ import {
   WORKER_INBOX_KIND_LABEL,
   WORKER_INBOX_STATUS_LABEL,
   WORK_HOLD_REASON_LABEL,
-} from "../../shared/labels.js";
+} from "../../shared/work-item-labels.js";
 import { agentMentionLabel } from "../../shared/agent-label.js";
 
 export interface WorkItemRelationsProps {

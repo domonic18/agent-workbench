@@ -7,7 +7,7 @@ import {
   readWorkItemFilter,
   type WorkItemListItem,
 } from "../../api/work-items.js";
-import { WORK_ITEM_ATTENTION_LABEL, WORK_ITEM_ATTENTION_ORDER } from "../../shared/labels.js";
+import { WORK_ITEM_ATTENTION_LABEL, WORK_ITEM_ATTENTION_ORDER } from "../../shared/work-item-labels.js";
 import { Button } from "../ui/Button.js";
 import { ChipGroup } from "../ui/Chip.js";
 import { EmptyState } from "../ui/EmptyState.js";
