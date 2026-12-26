@@ -14,12 +14,13 @@
   - **仓库是公开的**：文档与示例不写真实 IP、域名、主机名、端口与密钥；密钥只走 env，不入库、不进命令行与日志。
   - 自建中继（`relay/`）用 `ghcr.io/liguobao/ds-harness-remote/server` 镜像 + npm 插件 `ds-harness-remote`，两者与 `scripts/relay-smoke.ts` 的 `CLIENT_VERSION` **统一钉 `0.6.12`**，升级单独 PR + 冒烟；`relay/.env` 不入库；改 `relay/` 或 `scripts/relay-smoke.*` 须跑 `make relay-smoke`（需要 Docker，不在 `make check` 内）。
   - 审计与授权（阶段 2，`plugins/aw-plugin-audit`）：审批门**fail-closed（无审计不放行）**——审计写入失败或存储域未就绪一律拒绝；审计只落参数 sha256（`argsHash`，键序无关），**不落原文参数**；存储域 `aw_audit` 必须 `invalidRecords:'backup-and-skip'`（`put` 不校验，`open` 遇一条坏记录会让整个域打开失败，所以写前自校验记录形状）；`keys()` 无序、无跨进程锁（同 `DSH_HOME` 多进程会撞号），seq 按已有数值键最大值续号、进程内串行写。
+  - 用量记账（阶段 3，`plugins/aw-plugin-usage`）：**fail-open**（记账不是授权）——`session/event` 监听器同步返回不抛、异步写失败只计 `stats.errors` 不阻断会话（`append` 永不 reject）；只记 `assistant/message` 与 `assistant/attempt`，四维 token 互斥（非缓存输入 / 输出 / 缓存读 / 缓存写，缓存缺省补 0，`totalTokens = 四维之和`），`reasoningTokens` 是 output 子集不另计；确定性键 `sha256("aw-usage\n"+sessionId+"\n"+seq)` 幂等重放；`<synthetic>` 不入账；无 usage 忽略、usage 非法记 `invalid` 不落库。存储域 `aw_usage` 同样 `invalidRecords:'backup-and-skip'` + 写前纯校验；写者进程内串行、`put` 成功才计 `stored`。**成本不落库**：宿主无价表，按插件 Config `pricing`（USD / 1M tokens，四条单价必需，按序首个命中）在查询时派生，无 route / 未命中的计入 `unpricedRequests` / `unpricedTokens`。只记插件装载后实时 `session/event`，**不回填**历史日志；无保留策略、报表全表扫描 O(n)。
 
 ## 2. 工程结构
 
 **⚠️ 执行任何任务前先读本文件；写插件前读 [docs/arch/01-插件开发约定.md](docs/arch/01-插件开发约定.md)。**
 
-- `plugins/aw-plugin-*/` 插件：双清单（`package.json` 的 `dsh.bundle.patch` + 根 `dsh-plugin.json`）、`cordis.patch.yml`、`index.js`、`src/`（业务）、`src/dsh-compat.*`（唯一直接调 DSH API）、`locale/{en,zh}.json`、`README.md`。现有：`aw-plugin-hello`（骨架，`aw_hello` 工具）、`aw-plugin-audit`（审批门 `tools/pre-execute` + 审计持久化 `ctx.storageDomain` + `aw_audit_tail`）
+- `plugins/aw-plugin-*/` 插件：双清单（`package.json` 的 `dsh.bundle.patch` + 根 `dsh-plugin.json`）、`cordis.patch.yml`、`index.js`、`src/`（业务）、`src/dsh-compat.*`（唯一直接调 DSH API）、`locale/{en,zh}.json`、`README.md`。现有：`aw-plugin-hello`（骨架，`aw_hello` 工具）、`aw-plugin-audit`（审批门 `tools/pre-execute` + 审计持久化 `ctx.storageDomain` + `aw_audit_tail`）、`aw-plugin-usage`（监听 `session/event` 四维 token 台账 + 按 Config 价表派生成本 + `aw_usage_report` / `aw_usage_tail`）
 - `relay/` 自建中继部署脚手架：`compose.yaml`（镜像钉版本、白名单 env、命名卷 `relay-data` → `/data/state.json`、宿主绑定 `RELAY_BIND_HOST`/`RELAY_PORT`）、`.env.example`、`dsh-remote.patch.yml`（DSH overlay 示例：按 id 覆盖整段 `config`，须重述字段）、`README.md`（运行手册）
 - `scripts/` 清单守卫 `check-plugin-manifest.ts`（+ 就近单测）、装载冒烟 `dev-dsh.sh`、中继冒烟 `relay-smoke.sh` + `relay-smoke.ts`（只用 Node 内置 fetch/crypto；凭据只走 env）、备份 `backup.sh`
 - `docs/` 现行文档（`arch/00`、`arch/01-插件开发约定`、`adr/0001`）+ 旧中心化方案的历史记录；`docs/plan/` 是本机过渡性文档，不入库

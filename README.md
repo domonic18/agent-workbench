@@ -4,8 +4,8 @@
 
 ## 现状
 
-- 集成分支 `develop` 已交付**阶段 0（框架骨架 + 骨架插件 `plugins/aw-plugin-hello`）**、**阶段 1（自建中继：账号 + 设备注册 + 加密中继）**与**阶段 2（审计/授权：`plugins/aw-plugin-audit`，工具审批门 + 审计落 DSH 持久化，无审计不放行）**；各阶段短分支 PR 回 `develop`，长期不合入 `main`（`main` 冻结为维护模式，回退锚点 tag `pre-dsh-subtraction`）。
-- 后续用量记账、知识、派工、A2A、飞书入口等能力插件按 [docs/arch/00 §6](docs/arch/00-总体架构设计.md) 的顺序逐个重写。
+- 集成分支 `develop` 已交付**阶段 0（框架骨架 + 骨架插件 `plugins/aw-plugin-hello`）**、**阶段 1（自建中继：账号 + 设备注册 + 加密中继）**、**阶段 2（审计/授权：`plugins/aw-plugin-audit`，工具审批门 + 审计落 DSH 持久化，无审计不放行）**与**阶段 3（用量记账：`plugins/aw-plugin-usage`，四维 token 台账 + 插件价表派生成本，fail-open）**；各阶段短分支 PR 回 `develop`，长期不合入 `main`（`main` 冻结为维护模式，回退锚点 tag `pre-dsh-subtraction`）。
+- 后续知识、派工、A2A、飞书入口等能力插件按 [docs/arch/00 §6](docs/arch/00-总体架构设计.md) 的顺序逐个重写。
 - 改判与回退方式见 [docs/adr/0001-dsh-plugin-rebase.md](docs/adr/0001-dsh-plugin-rebase.md)。
 
 ## 快速开始
