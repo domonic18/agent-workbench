@@ -26,6 +26,30 @@ export default tseslint.config(
     },
   },
   {
+    // aw-plugin-agents 的宿主路由与 SSE 用到 Node 提供的 Web 全局
+    files: ["plugins/aw-plugin-agents/**/*.js"],
+    languageOptions: {
+      globals: {
+        Response: "readonly",
+        Request: "readonly",
+        Headers: "readonly",
+        fetch: "readonly",
+        URL: "readonly",
+        URLSearchParams: "readonly",
+        ReadableStream: "readonly",
+        TextEncoder: "readonly",
+        TextDecoder: "readonly",
+        AbortController: "readonly",
+        AbortSignal: "readonly",
+        setTimeout: "readonly",
+        clearTimeout: "readonly",
+        setInterval: "readonly",
+        clearInterval: "readonly",
+        structuredClone: "readonly",
+      },
+    },
+  },
+  {
     files: ["**/*.ts"],
     languageOptions: {
       parserOptions: {

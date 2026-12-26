@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "External agents",
+    "description": "Bridge local Claude Code, Codex, WorkBuddy and ACP agents through a host HTTP/SSE API and persist conversations in the aw_agents storage domain."
+  }
+}
