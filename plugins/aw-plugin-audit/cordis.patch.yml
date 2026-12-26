@@ -1,0 +1,4 @@
+# bundle 层:插入自己的 Loader 行。行名 = 包名,宿主从 profile 的 node_modules 解析它。
+- insert:
+    - id: aw-plugin-audit
+      name: aw-plugin-audit

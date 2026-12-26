@@ -13,12 +13,13 @@
   - `apiVersion v1alpha1` 是易变面：**对 DSH API 的直接调用只允许出现在 `plugins/*/src/dsh-compat.*`**；升级宿主是单独 PR + 装载冒烟。
   - **仓库是公开的**：文档与示例不写真实 IP、域名、主机名、端口与密钥；密钥只走 env，不入库、不进命令行与日志。
   - 自建中继（`relay/`）用 `ghcr.io/liguobao/ds-harness-remote/server` 镜像 + npm 插件 `ds-harness-remote`，两者与 `scripts/relay-smoke.ts` 的 `CLIENT_VERSION` **统一钉 `0.6.12`**，升级单独 PR + 冒烟；`relay/.env` 不入库；改 `relay/` 或 `scripts/relay-smoke.*` 须跑 `make relay-smoke`（需要 Docker，不在 `make check` 内）。
+  - 审计与授权（阶段 2，`plugins/aw-plugin-audit`）：审批门**fail-closed（无审计不放行）**——审计写入失败或存储域未就绪一律拒绝；审计只落参数 sha256（`argsHash`，键序无关），**不落原文参数**；存储域 `aw_audit` 必须 `invalidRecords:'backup-and-skip'`（`put` 不校验，`open` 遇一条坏记录会让整个域打开失败，所以写前自校验记录形状）；`keys()` 无序、无跨进程锁（同 `DSH_HOME` 多进程会撞号），seq 按已有数值键最大值续号、进程内串行写。
 
 ## 2. 工程结构
 
 **⚠️ 执行任何任务前先读本文件；写插件前读 [docs/arch/01-插件开发约定.md](docs/arch/01-插件开发约定.md)。**
 
-- `plugins/aw-plugin-*/` 插件：双清单（`package.json` 的 `dsh.bundle.patch` + 根 `dsh-plugin.json`）、`cordis.patch.yml`、`index.js`、`src/`（业务）、`src/dsh-compat.*`（唯一直接调 DSH API）、`locale/{en,zh}.json`、`README.md`
+- `plugins/aw-plugin-*/` 插件：双清单（`package.json` 的 `dsh.bundle.patch` + 根 `dsh-plugin.json`）、`cordis.patch.yml`、`index.js`、`src/`（业务）、`src/dsh-compat.*`（唯一直接调 DSH API）、`locale/{en,zh}.json`、`README.md`。现有：`aw-plugin-hello`（骨架，`aw_hello` 工具）、`aw-plugin-audit`（审批门 `tools/pre-execute` + 审计持久化 `ctx.storageDomain` + `aw_audit_tail`）
 - `relay/` 自建中继部署脚手架：`compose.yaml`（镜像钉版本、白名单 env、命名卷 `relay-data` → `/data/state.json`、宿主绑定 `RELAY_BIND_HOST`/`RELAY_PORT`）、`.env.example`、`dsh-remote.patch.yml`（DSH overlay 示例：按 id 覆盖整段 `config`，须重述字段）、`README.md`（运行手册）
 - `scripts/` 清单守卫 `check-plugin-manifest.ts`（+ 就近单测）、装载冒烟 `dev-dsh.sh`、中继冒烟 `relay-smoke.sh` + `relay-smoke.ts`（只用 Node 内置 fetch/crypto；凭据只走 env）、备份 `backup.sh`
 - `docs/` 现行文档（`arch/00`、`arch/01-插件开发约定`、`adr/0001`）+ 旧中心化方案的历史记录；`docs/plan/` 是本机过渡性文档，不入库
@@ -33,9 +34,9 @@
 - 默认不写注释：只在 WHY 不显然时写一行（隐藏约束、易踩的坑、 surprising 行为）。
 - 安全：外部输入边界校验；不引入命令注入、XSS、SQL 注入等 OWASP 风险。
 - 插件约定（细则见 docs/arch/01-插件开发约定.md）：双清单一致、`exports` 导出 `.` / `./package.json` / `./locale/*.json`、中英文 locale 齐且中文覆盖英文字段、`engines.dsh` 与根一致、包名以 `aw-plugin-` 开头且不含 `deepseek`；**声明 `dsh.client` 却无 `./client` 产物会被守卫判失败**（本轮不做 client 半边）。
-- 冒烟回路必须用**独立 `DSH_HOME`**（默认 `<repo>/.dsh-smoke`），**不碰本机 `~/.dsh`，也不用 `desktop` profile**；在 profile 里 `dsh plugin … add` **必须带 `-w`**（否则 pnpm 以 `ERR_PNPM_ADDING_TO_ROOT` 拒跑）；`--dump-config-schema` 在有 transform 回调时恒以 1 退出，**别拿它的退出码当判据**，要看条目 `status` 是否为 `error`。
+- 冒烟回路必须用**独立 `DSH_HOME`**（默认 `<repo>/.dsh-smoke`），**不碰本机 `~/.dsh`，也不用 `desktop` profile**；脚本自动发现全部 `plugins/aw-plugin-*` 逐一 `add -w link:`（幂等）；在 profile 里 `dsh plugin … add` **必须带 `-w`**（否则 pnpm 以 `ERR_PNPM_ADDING_TO_ROOT` 拒跑）；`--dump-config-schema` 在有 transform 回调时恒以 1 退出，**别拿它的退出码当判据**，要看条目 `status` 是否为 `error`。
 - 自建中继：容器内 `DSH_SERVER_HOST` 保持镜像默认 `0.0.0.0:8080`（**不要**写成 `127.0.0.1`，否则端口映射不可达），宿主绑定只走 `RELAY_BIND_HOST`/`RELAY_PORT`；`DSH_SERVER_PUBLIC_URL` 须与浏览器 origin 一致；数据是单进程状态文件（卷 `/data`），升级前停服备份；`relay-smoke` 用临时 compose 项目名/端口/口令/卷，不碰 `relay/.env` 与本机已跑项目。
-- 单元测试就近放在被测文件旁；测试不连数据库、不依赖网络。
+- 单元测试就近放在被测文件旁（`scripts/*.test.ts`、`plugins/*/src/**/*.test.js`）；插件单测**不得 import `src/dsh-compat.*` 或依赖宿主包/`zod` 的模块**（根 `node_modules` 没有它们），只测纯逻辑；测试不连数据库、不依赖网络。
 
 ### CodeReview（每轮迭代完成后必须执行）
 
