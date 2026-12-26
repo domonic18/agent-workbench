@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "Audit gate",
+    "description": "Decides allow or deny for every tool call and persists each decision to DSH storage."
+  }
+}
