@@ -87,7 +87,7 @@ SSE 帧（`data: {json}\n\n`）：
 
 - `{ kind: "snapshot", conversation, events, timeline, lastSeq }`——`since` 为数字时只回 `seq > since` 的事件；
 - `{ kind: "event", seq, at, event }`——已落库的规范事件；
-- `{ kind: "delta", itemId, field, delta }`——流式增量，**不落库**；
+- `{ kind: "delta", itemId, field, delta }`——流式增量，**不落库**；与同对话的事件走同一条串行链，保证晚于其 `item-start` 到达；
 - `{ kind: "status", conversation }`——对话状态/配置/会话引用变化；
 - `{ kind: "notice", text }`——写入失败、进程被强杀等提示。
 
@@ -107,7 +107,7 @@ SSE 帧（`data: {json}\n\n`）：
 
 - 无 steer / 排队、无附件与图片、无斜杠命令面板、无逐对话终端；
 - 外部 Agent 的用量不入 `aw_usage` 台账、不经过 `aw-plugin-audit` 审批门（审批卡即本页的审批面）；
-- 实测状态（隔离 `dsh web`）：Claude Code 全链路可用——stream-json 流式文本与推理、工具卡、`can_use_tool` 审批卡、`control_request` interrupt 取消、宿主重启后 `--resume` 续接上下文、子进程继承 cc-switch 的 `~/.claude/settings.json` env；WorkBuddy 的 stream-json 握手与 `session_id` 可通，但未登录账号时 CLI 回 `Authentication required. Please use /login`（作为助手文本 + `turn-end error` 落库）；Codex 本机未安装（目录 `available: false`），驱动以协议夹具单测为准。
+- 实测状态（隔离 `dsh web`）：Claude Code 全链路可用——stream-json 流式文本与推理、工具卡、`can_use_tool` 审批卡、取消（`control_request` interrupt，工具进程被杀后落 `Exit code 137` 并回 `idle`）、宿主重启后 `--resume` 续接上下文、子进程继承 cc-switch 的 `~/.claude/settings.json` env；WorkBuddy 的 stream-json 握手与 `session_id` 可通，但未登录账号时 CLI 回 `Authentication required. Please use /login`（作为助手文本 + `turn-end error` 落库）；Codex 本机未安装（目录 `available: false`），驱动以协议夹具单测为准。
 
 ## 目录
 

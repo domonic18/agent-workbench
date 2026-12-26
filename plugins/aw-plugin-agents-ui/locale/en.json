@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "External agents",
+    "description": "Dedicated conversation page for local Claude Code, Codex, WorkBuddy and ACP agents, with workspace, model and permission controls."
+  }
+}

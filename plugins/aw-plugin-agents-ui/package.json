@@ -1,0 +1,34 @@
+{
+  "name": "aw-plugin-agents-ui",
+  "version": "0.1.0",
+  "private": true,
+  "description": "外部 Agent 专用对话页：在宿主 web 侧栏提供入口，对话本机 Claude Code / Codex / WorkBuddy / ACP Agent",
+  "license": "MIT",
+  "type": "module",
+  "main": "index.js",
+  "exports": {
+    ".": "./index.js",
+    "./package.json": "./package.json",
+    "./locale/*.json": "./locale/*.json",
+    "./client": "./client.js"
+  },
+  "engines": {
+    "dsh": "0.3.0-rc.4"
+  },
+  "peerDependencies": {
+    "@deepseek-ai/cordis": "~4.2.1"
+  },
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    },
+    "client": {
+      "platform": "web",
+      "inject": [
+        "@deepseek-ai/dsh-client-locale",
+        "@deepseek-ai/dsh-client-ui-layout",
+        "@deepseek-ai/dsh-client-ui-sidebar"
+      ]
+    }
+  }
+}

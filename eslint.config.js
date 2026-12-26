@@ -50,6 +50,23 @@ export default tseslint.config(
     },
   },
   {
+    // 客户端页插件产物在浏览器执行（宿主 dsh-client-modules 下发），补齐浏览器全局
+    files: ["plugins/*/client.js"],
+    languageOptions: {
+      globals: {
+        window: "readonly",
+        document: "readonly",
+        fetch: "readonly",
+        EventSource: "readonly",
+        AbortController: "readonly",
+        setTimeout: "readonly",
+        clearTimeout: "readonly",
+        TextDecoder: "readonly",
+        URLSearchParams: "readonly",
+      },
+    },
+  },
+  {
     files: ["**/*.ts"],
     languageOptions: {
       parserOptions: {

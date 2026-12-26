@@ -1,0 +1,4 @@
+# bundle 层：插入自己的 Loader 行。行名 = 包名，宿主从 profile 的 node_modules 解析它；浏览器半边见 package.json 的 dsh.client。
+- insert:
+    - id: aw-plugin-agents-ui
+      name: aw-plugin-agents-ui
