@@ -1,0 +1,29 @@
+{
+  "name": "aw-plugin-dispatch",
+  "version": "0.1.0",
+  "private": true,
+  "description": "派工与闸门：工作项过 G1–G4 闸门，被挡挂起并按 Agent 退避，放行后经 aw-plugin-agents 对话执行，记录落 aw_dispatch 存储域",
+  "license": "MIT",
+  "type": "module",
+  "main": "index.js",
+  "exports": {
+    ".": "./index.js",
+    "./package.json": "./package.json",
+    "./locale/*.json": "./locale/*.json"
+  },
+  "engines": {
+    "dsh": "0.3.0-rc.4"
+  },
+  "peerDependencies": {
+    "@deepseek-ai/cordis": "~4.2.1",
+    "@deepseek-ai/dsh-tools": "0.3.0-rc.4",
+    "@deepseek-ai/dsh-storage-domain": "0.3.0-rc.4",
+    "@deepseek-ai/schemastery": "~3.20.1",
+    "zod": "4.6.6"
+  },
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    }
+  }
+}

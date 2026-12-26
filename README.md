@@ -4,8 +4,8 @@
 
 ## 现状
 
-- 集成分支 `develop` 已交付**阶段 0（框架骨架 + 骨架插件 `plugins/aw-plugin-hello`）**、**阶段 1（自建中继：账号 + 设备注册 + 加密中继）**、**阶段 2（审计/授权：`plugins/aw-plugin-audit`，工具审批门 + 审计落 DSH 持久化，无审计不放行）**、**阶段 3（用量记账：`plugins/aw-plugin-usage`，四维 token 台账 + 插件价表派生成本，fail-open）**与**阶段 4（本地客户端：`plugins/aw-plugin-agents` 外部 Agent 宿主桥 + `plugins/aw-plugin-agents-ui` 专用对话页，在宿主 web 里选 Claude Code / Codex / WorkBuddy / ACP 对话与审批）**；各阶段短分支 PR 回 `develop`，长期不合入 `main`（`main` 冻结为维护模式，回退锚点 tag `pre-dsh-subtraction`）。
-- 后续派工与闸门、A2A 委派、飞书双面入口、知识（本地检索）等能力插件按 [docs/arch/00 §6](docs/arch/00-总体架构设计.md) 的顺序逐个重写。
+- 集成分支 `develop` 已交付**阶段 0（框架骨架 + 骨架插件 `plugins/aw-plugin-hello`）**、**阶段 1（自建中继：账号 + 设备注册 + 加密中继）**、**阶段 2（审计/授权：`plugins/aw-plugin-audit`，工具审批门 + 审计落 DSH 持久化，无审计不放行）**、**阶段 3（用量记账：`plugins/aw-plugin-usage`，四维 token 台账 + 插件价表派生成本，fail-open）**、**阶段 4（本地客户端：`plugins/aw-plugin-agents` 外部 Agent 宿主桥 + `plugins/aw-plugin-agents-ui` 专用对话页，在宿主 web 里选 Claude Code / Codex / WorkBuddy / ACP 对话与审批）**与**阶段 5（派工与闸门：`plugins/aw-plugin-dispatch`，待派工工作项过 G1–G4 闸门、被挡挂起并按 Agent 退避、放行后经 `aw-plugin-agents` 对话执行）**；各阶段短分支 PR 回 `develop`，长期不合入 `main`（`main` 冻结为维护模式，回退锚点 tag `pre-dsh-subtraction`）。
+- 后续 A2A 委派、飞书双面入口、知识（本地检索）等能力插件按 [docs/arch/00 §6](docs/arch/00-总体架构设计.md) 的顺序逐个重写。
 - 改判与回退方式见 [docs/adr/0001-dsh-plugin-rebase.md](docs/adr/0001-dsh-plugin-rebase.md)。
 
 ## 快速开始

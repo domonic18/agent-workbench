@@ -50,6 +50,22 @@ export default tseslint.config(
     },
   },
   {
+    // aw-plugin-dispatch 的宿主路由、定时轮与 fetch 用到 Node 提供的 Web 全局
+    files: ["plugins/aw-plugin-dispatch/**/*.js"],
+    languageOptions: {
+      globals: {
+        Response: "readonly",
+        Request: "readonly",
+        URL: "readonly",
+        URLSearchParams: "readonly",
+        setTimeout: "readonly",
+        clearTimeout: "readonly",
+        setInterval: "readonly",
+        clearInterval: "readonly",
+      },
+    },
+  },
+  {
     // 客户端页插件产物在浏览器执行（宿主 dsh-client-modules 下发），补齐浏览器全局
     files: ["plugins/*/client.js"],
     languageOptions: {
