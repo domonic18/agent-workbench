@@ -58,7 +58,7 @@ export function createAgentsManager({ store, startDriver, resolveAgent, now = ()
     const hooks = {
       write: () => {},
       emit: (event) => log.emitEvent(conversationId, event),
-      delta: (itemId, field, delta) => log.broadcast(conversationId, { kind: "delta", itemId, field, delta }),
+      delta: (itemId, field, delta) => log.delta(conversationId, { kind: "delta", itemId, field, delta }),
       meta: (patch) => log.applyMeta(conversationId, patch),
     };
     runtimes.set(conversationId, runtime);

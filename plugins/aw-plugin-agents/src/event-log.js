@@ -19,6 +19,13 @@ export function createEventLog({ store, iso }) {
     broadcast(conversationId, { kind: "notice", text });
   }
 
+  // delta 走同一条串行链，保证晚于前一条 item-start 到达订阅方（itemId 会跨回合复用）。
+  function delta(conversationId, payload) {
+    return enqueue(conversationId, async () => {
+      broadcast(conversationId, payload);
+    });
+  }
+
   function enqueue(conversationId, task) {
     const previous = chains.get(conversationId) ?? Promise.resolve();
     const next = previous.then(task).catch(() => undefined);
@@ -120,5 +127,5 @@ export function createEventLog({ store, iso }) {
     listeners.clear();
   }
 
-  return { broadcast, notice, enqueue, emitEvent, applyMeta, subscribe, awaitChain, forget, clearListeners };
+  return { broadcast, notice, delta, enqueue, emitEvent, applyMeta, subscribe, awaitChain, forget, clearListeners };
 }

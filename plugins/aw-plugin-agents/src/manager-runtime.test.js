@@ -157,6 +157,29 @@ describe("agents manager configuration and history", () => {
     expect(payloads).toEqual([{ kind: "status", conversation: expect.objectContaining({ status: "running" }) }]);
   });
 
+  it("delivers streamed deltas after the item-start event that precedes them", async () => {
+    const ctx = setup();
+    const { conversation } = await workspaceAndConversation(ctx);
+    await ctx.manager.prompt(conversation.id, "hi");
+    await settle();
+    const payloads = [];
+    ctx.manager.subscribe(conversation.id, (p) => payloads.push(p));
+    const { hooks } = ctx.calls[0];
+    hooks.emit({ type: "item-start", itemId: "m1b0", kind: "assistant" });
+    hooks.delta("m1b0", "text", "Hel");
+    hooks.delta("m1b0", "text", "lo");
+    hooks.emit({ type: "item-final", itemId: "m1b0", patch: { text: "Hello" } });
+    await settle();
+    expect(payloads.map((p) => (p.kind === "event" ? p.event.type : p.kind))).toEqual([
+      "item-start",
+      "delta",
+      "delta",
+      "item-final",
+    ]);
+    expect(payloads[0].event).toEqual({ type: "item-start", itemId: "m1b0", kind: "assistant" });
+    expect(payloads[3].event.type).toBe("item-final");
+  });
+
   it("surfaces storage failures as notices and errors", async () => {
     const ctx = setup();
     const { conversation } = await workspaceAndConversation(ctx);
