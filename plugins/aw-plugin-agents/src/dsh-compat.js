@@ -113,6 +113,14 @@ export function registerAgentsRoutes(ctx, routes) {
   }, "aw-plugin-agents routes");
 }
 
+export function provideService(ctx, serviceName, value) {
+  return ctx.provide(serviceName, value);
+}
+
+export function getService(ctx, serviceName) {
+  return ctx.get(serviceName);
+}
+
 export function onDispose(ctx, label, cleanup) {
   ctx.effect(() => cleanup, label);
 }

@@ -1,10 +1,11 @@
 import { buildCatalog } from "./catalog.js";
 import { findAgent } from "./config.js";
 import { startDriver } from "./driver.js";
-import { createConfig, onDispose, openAgentsStore, registerAgentsRoutes } from "./dsh-compat.js";
+import { createConfig, onDispose, openAgentsStore, provideService, registerAgentsRoutes } from "./dsh-compat.js";
 import { createFsProbe, homeDirectory, listDirectories } from "./fs-list.js";
 import { createAgentsManager } from "./manager.js";
 import { createRoutes } from "./routes.js";
+import { createAgentsService } from "./service.js";
 
 export const name = "aw-plugin-agents";
 
@@ -37,5 +38,6 @@ export function apply(ctx, config) {
     homePath: homeDirectory(),
   });
   registerAgentsRoutes(ctx, routes);
+  provideService(ctx, "awAgents", createAgentsService(() => ready.then(() => manager)));
   onDispose(ctx, "aw-plugin-agents manager", () => manager?.dispose());
 }

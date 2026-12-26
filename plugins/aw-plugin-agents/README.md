@@ -103,6 +103,22 @@ SSE 帧（`data: {json}\n\n`）：
 
 时间线与重载：流式 delta 只走 SSE 不落库；刷新页面后按已落库事件重建（未 final 的条目标为中断）。
 
+## 对其它插件暴露的窄服务（阶段 5 起）
+
+`apply` 里经 `ctx.provide("awAgents", …)`（`src/service.js`）提供，供其它插件用 `ctx.get("awAgents")` 按需读取；不暴露 store、驱动或进程内部对象，消费方插件加载顺序无关。
+
+| 方法 | 返回 |
+| --- | --- |
+| `listWorkspaces()` | 工作区数组 |
+| `listConversations(workspaceId?)` | 对话数组（传 `workspaceId` 则只该工作区） |
+| `createConversation({ workspaceId, agentId, model?, permissionMode? })` | `{ ok, conversation }` 或 `{ ok:false, error }` |
+| `prompt(conversationId, text)` | `{ ok }` 或 `{ ok:false, error }` |
+| `cancel(conversationId)` | `{ ok }` 或 `{ ok:false, error }` |
+| `snapshot(conversationId, since?)` | `{ conversation, events, timeline, lastSeq }` 或 `undefined` |
+| `subscribe(conversationId, listener)` | `unsubscribe()`；每条事件/增量/状态/通知调用一次 `listener(payload)` |
+
+每次调用会先 await 存储就绪；未就绪时 reject `aw-plugin-agents 存储未就绪`。当前消费方是 `plugins/aw-plugin-dispatch`。
+
 ## 限制（本阶段不做）
 
 - 无 steer / 排队、无附件与图片、无斜杠命令面板、无逐对话终端；
@@ -130,6 +146,7 @@ SSE 帧（`data: {json}\n\n`）：
 | `src/store.js` | `workspaces`/`conversations`/`transcript` 三表读写与写前校验 |
 | `src/store-records.js` | 记录形状校验、键生成、事件类型清单 |
 | `src/routes.js` | HTTP 路由处理与 SSE 组装 |
+| `src/service.js` | 对外窄服务 `awAgents`：委托 manager，每次调用 await 存储就绪 |
 | `src/sse.js` | SSE 帧、snapshot 合并去重、心跳与中止清理 |
 | `src/text.js` | 文本摘要/截断/首行 |
 | `src/*.test.js` | 纯模块单测（不 import `dsh-compat.js`、宿主包、`zod` 或 `child_process`） |
@@ -139,3 +156,4 @@ SSE 帧（`data: {json}\n\n`）：
 - 直接调用 DSH API 的代码只允许出现在 `src/dsh-compat.*`，宿主升级只改那里。
 - 子进程原样继承宿主环境，不读取、不改写 cc-switch 与各 Agent 自身配置。
 - 不在插件内改宿主 agent-loop / AgentFactory，不写宿主 session，不进 `aw_usage`。
+- 对外只暴露 `awAgents` 窄服务（`ctx.provide`），不向其它插件泄漏 store / 驱动细节。

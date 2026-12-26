@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "Dispatch gate",
+    "description": "Gate pending work items through G1-G4, hold blocked items with per-agent backoff, and run approved items as aw-plugin-agents conversations."
+  }
+}

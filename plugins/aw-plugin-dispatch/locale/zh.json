@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "派工与闸门",
+    "description": "让待派发工作项依次通过 G1–G4 闸门，被挡则挂起并按 Agent 退避，放行后经 aw-plugin-agents 拉起对话执行。"
+  }
+}
