@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "Usage accounting",
+    "description": "Records token usage per model attempt from session events, and derives cost from a configurable price table."
+  }
+}
