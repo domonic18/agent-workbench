@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "外部 Agent",
+    "description": "本地 Claude Code、Codex、WorkBuddy 与 ACP Agent 的专用对话页，支持工作区、模型与权限模式配置。"
+  }
+}
