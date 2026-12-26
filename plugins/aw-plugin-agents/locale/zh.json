@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "外部 Agent",
+    "description": "把本机 Claude Code、Codex、WorkBuddy 与 ACP Agent 桥接成宿主 HTTP/SSE 接口，会话记录落在 aw_agents 存储域。"
+  }
+}
